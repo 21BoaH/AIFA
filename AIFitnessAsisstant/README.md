@@ -45,8 +45,8 @@ processed on your own device.
   the video. There are no numbers or letters on your body.
 - **Accurate on any camera:** angles are corrected for the camera's aspect ratio, and position-based
   checks are scaled by your own body, so distance from the camera doesn't matter.
-- **Exercise guides:** an animated model shows how to do the squat, bench press, deadlift, pull-up and sit-up,
-  with the working muscles lighting up in every phase of the lift.
+- **Exercise guides:** an animated model shows how to do all 31 exercises, with the working muscles lighting up in
+  every phase of the movement.
 - **Phone-friendly:** front and rear cameras, with mirroring handled.
 - **Android and iOS apps:** the same code packaged with Capacitor, working offline (see [below](#android-and-ios-apps)).
 - **Private by design:** no accounts, no uploads and no analytics. Video never leaves the browser.
@@ -174,27 +174,34 @@ Open <http://localhost:8080> for the homepage, or <http://localhost:8080/dashboa
 | Flip Camera | Switch between front and rear cameras. |
 | Hide / Show Skeleton | Toggle the overlay. Counting carries on either way. |
 
-The squat, bench press, deadlift, pull-up and sit-up trackers also link to their exercise guide.
+Every tracker also links to its exercise guide.
 
 ## Exercise guides
 
 [Exercise guides](https://21boah.github.io/AIFA/pages/guides.html) (`pages/guides.html`) teach the movement before
-you track it. They start with the squat, bench press, deadlift, pull-up and sit-up. Each guide has:
+you track it. There is one for each of the 31 exercises, grouped by muscle group like the Exercise Lab. Each guide
+has:
 
-- **An animated model.** A side-view figure performs the lift in a loop: lowering (eccentric), a pause, lifting
-  (concentric) and the lockout. The phase strip under it follows along, and you can pause or slow it to half speed.
+- **An animated model.** A figure performs the movement in a loop: lowering (eccentric), a pause, lifting
+  (concentric) and the lockout. Most are seen from the side; the lateral raise, shrug, lat pulldown, Russian twist and
+  jumping jack are seen from the front, as their trackers are. The equipment is drawn too (bar, dumbbells, bench, box,
+  wall). The phase strip under it follows along, and you can pause or slow it to half speed.
 - **Muscles that light up as they work.** Primary muscles glow volt and secondary or stabilising muscles cyan. They
   glow brightest while lifting, less while lowering and least at rest. A live bar for each muscle shows the same
   level. Hover or focus a muscle in the list to highlight it on the model.
 - **What the tracker measures.** "Show what the tracker sees" draws the skeleton the live tracker uses, with the joint
-  angle it measures. The demo's reps are counted with the tracker's own thresholds.
+  angle it measures. The demo's reps are counted with the tracker's own rules, including the multi-stage ones (the
+  burpee's stand, plank, stand and jump; left then right for curls and twists). The plank and wall sit time the hold.
 - **How to do it.** The steps, the common mistakes (including the ones the tracker flags) and the camera setup, with a
   button that opens the live tracker.
 
-The model is plain SVG and JavaScript (`assets/js/guides.js`), with no dependencies, so it also works offline in the
-apps. Each pose comes from a few keyframed joint angles plus physical constraints: the squat leans the torso to keep
-the bar over mid-foot, and the deadlift bar travels straight up and down. To add an exercise, give it a pose function,
-a timeline of phases, the muscles it works and its how-to text in `guides.js`, then add a tab to `pages/guides.html`.
+The model is plain SVG and JavaScript, with no dependencies, so it also works offline in the apps. The engine
+(`assets/js/guides.js`) draws the figure, muscles and equipment and runs the page; the exercises are data in
+`assets/js/guides-data.js`. Each pose comes from a few keyframed joint angles plus physical constraints: the squat leans
+the torso to keep the bar over mid-foot, the deadlift bar travels straight up and down, and the push-up pivots on the
+toes as one straight line. To add an exercise, register it with `GuideKit.define()` in `guides-data.js` (a pose
+function, its equipment, a timeline of phases, the muscles it works, the tracker's rules and the how-to text) and add
+its key to a group in `GuideKit.groups()`. The picker is built from the groups.
 
 ## Project structure
 
@@ -218,7 +225,8 @@ AIFA/
     │   ├── css/common.css             Design tokens and every shared component
     │   ├── js/ui.js                   Navigation, current-page highlighting, scroll reveal
     │   ├── js/hero-demo.js            Homepage demo, scored by the squat tracker's own logic
-    │   ├── js/guides.js               Exercise guides: the animated figure, muscles and phases
+    │   ├── js/guides.js               Exercise guides: the animated figure, muscles, equipment and page
+    │   ├── js/guides-data.js          Exercise guides: the 31 exercises (poses, phases, muscles, rules, how-to)
     │   ├── js/routine.js              Optional routine mode (see below)
     │   ├── js/db.js, js/auth.js       Unused prototype stubs, not loaded by any page
     │   └── images/                    Photos (WebP) and README screenshots

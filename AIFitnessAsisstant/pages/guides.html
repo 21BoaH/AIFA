@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Exercise Guides — AI Fitness Assistant</title>
-    <meta name="description" content="Watch how to do the squat, bench press, deadlift, pull-up and sit-up, and see which muscles work in every phase of the lift.">
+    <meta name="description" content="Watch how to do every exercise the app tracks, from squats and push-ups to burpees, and see which muscles work in every phase.">
     <meta name="theme-color" content="#0A0C0F">
     <link rel="icon" href="../assets/images/favicon.svg" type="image/svg+xml">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -13,16 +13,26 @@
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../assets/css/common.css">
     <style>
-        /* ------------------------------------------------------------ Tabs */
-        .guide-tabs { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-xl); }
+        /* ------------------------------------------------------------ Muscle groups, then that group's exercises */
+        .guide-groups { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-lg); margin-top: var(--space-xl); }
+        .guide-group {
+            display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 2px;
+            font: inherit; font-size: var(--text-sm); font-weight: 600; color: var(--color-fg-muted);
+            background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer;
+            transition: color var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
+        }
+        .guide-group:hover { color: var(--color-fg); }
+        .guide-group[aria-pressed="true"] { color: var(--color-fg); border-bottom-color: var(--color-volt); }
+        .guide-group:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+        .guide-group__count { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-fg-subtle); }
+        .guide-tabs { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-md); }
         .guide-tab {
             display: inline-flex; align-items: center; gap: var(--space-sm);
-            min-height: 44px; padding: 0 18px 0 14px;
+            min-height: 44px; padding: 0 16px;
             font: inherit; font-size: var(--text-sm); font-weight: 600; color: var(--color-fg-muted);
             background: var(--color-surface); border: 1px solid var(--color-line-strong); border-radius: var(--radius-pill);
             cursor: pointer; transition: color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
         }
-        .guide-tab svg { width: 18px; height: 18px; }
         .guide-tab:hover { color: var(--color-fg); border-color: var(--color-fg-subtle); }
         .guide-tab[aria-selected="true"] { color: var(--color-on-volt); background: var(--color-volt); border-color: var(--color-volt); }
         .guide-tab:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
@@ -33,6 +43,7 @@
         .guide-stage { padding: 0; overflow: hidden; }
         .guide-stage__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-sm) var(--space-md); padding: var(--space-lg) var(--space-lg) 0; }
         .guide-stage__head h2 { font-size: var(--text-2xl); font-stretch: var(--stretch-title); }
+        .guide-stage__chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
         .guide-stage__summary { padding: var(--space-sm) var(--space-lg) 0; color: var(--color-fg-muted); max-width: 60ch; }
         .guide-model { display: block; width: 100%; height: auto; aspect-ratio: 480 / 340; margin-top: var(--space-sm); background:
             radial-gradient(60% 70% at 50% 55%, rgba(215, 255, 58, 0.05), transparent 70%); }
@@ -170,29 +181,9 @@
             <div class="container">
                 <span class="eyebrow">Exercise guides</span>
                 <h1 class="page-head__title">Learn the <em>movement</em></h1>
-                <p class="page-head__lede">Watch each lift done with good form and see which muscles do the work in every phase. Then track your own reps live.</p>
-                <div class="guide-tabs" role="tablist" aria-label="Exercises">
-                    <button type="button" class="guide-tab" role="tab" id="tab-squat" aria-controls="guide-panel" aria-selected="false" data-guide-tab="squat">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="4" r="2"/><path d="M12 6v5"/><path d="m12 11-5 3 2 6"/><path d="m12 11 5 3-2 6"/><path d="M6 8h12"/></svg>
-                        Squat
-                    </button>
-                    <button type="button" class="guide-tab" role="tab" id="tab-bench" aria-controls="guide-panel" aria-selected="false" data-guide-tab="bench">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"/></svg>
-                        Bench Press
-                    </button>
-                    <button type="button" class="guide-tab" role="tab" id="tab-deadlift" aria-controls="guide-panel" aria-selected="false" data-guide-tab="deadlift">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 18h16M6 18V9M18 18V9M6 9h12"/><circle cx="12" cy="5" r="2"/></svg>
-                        Deadlift
-                    </button>
-                    <button type="button" class="guide-tab" role="tab" id="tab-pullUps" aria-controls="guide-panel" aria-selected="false" data-guide-tab="pullUps">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16M8 5v4M16 5v4"/><circle cx="12" cy="12" r="2"/><path d="M12 14v6M9 22l3-2 3 2"/></svg>
-                        Pull-Ups
-                    </button>
-                    <button type="button" class="guide-tab" role="tab" id="tab-situps" aria-controls="guide-panel" aria-selected="false" data-guide-tab="situps">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="7" cy="8" r="2"/><path d="M9 10l5 3"/><path d="M14 13h4l2 5"/><path d="M4 18h16"/></svg>
-                        Sit-Ups
-                    </button>
-                </div>
+                <p class="page-head__lede">Pick any of the 31 exercises to watch it done with good form and see which muscles do the work in every phase. Then track your own reps live.</p>
+                <div class="guide-groups" role="group" aria-label="Muscle groups" data-guide-groups></div>
+                <div class="guide-tabs" role="tablist" aria-label="Exercises" data-guide-tabs></div>
             </div>
         </section>
 
@@ -201,7 +192,10 @@
                 <section class="card guide-stage" aria-labelledby="guide-name">
                     <div class="guide-stage__head">
                         <h2 id="guide-name" data-guide-name>Squat</h2>
-                        <span class="chip" data-guide-equipment>Barbell</span>
+                        <div class="guide-stage__chips">
+                            <span class="chip" data-guide-equipment>Barbell</span>
+                            <span class="chip" data-guide-view>Side view</span>
+                        </div>
                     </div>
                     <p class="guide-stage__summary" data-guide-summary></p>
                     <svg class="guide-model" data-guide-model role="img" aria-label="Animated exercise demonstration"></svg>
@@ -251,7 +245,7 @@
                         <div class="guide-measure__bar" aria-hidden="true"><span data-guide-angle-bar></span></div>
                         <div class="guide-measure__row">
                             <span class="guide-measure__state" data-guide-state>Waiting for the start position</span>
-                            <span>Demo reps: <span class="guide-measure__reps" data-guide-reps>0</span></span>
+                            <span><span data-guide-count-label>Demo reps:</span> <span class="guide-measure__reps" data-guide-reps>0</span></span>
                         </div>
                         <p class="guide-measure__rule" data-guide-rule></p>
                     </section>
@@ -331,6 +325,7 @@
 
     <script src="../assets/js/ui.js"></script>
     <script src="../assets/js/guides.js"></script>
+    <script src="../assets/js/guides-data.js"></script>
 </body>
 
 </html>
