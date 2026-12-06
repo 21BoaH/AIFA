@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Exercise Guides — AI Fitness Assistant</title>
+    <meta name="description" content="Watch how to do the squat, bench press, deadlift, pull-up and sit-up, and see which muscles work in every phase of the lift.">
+    <meta name="theme-color" content="#0A0C0F">
+    <link rel="icon" href="../assets/images/favicon.svg" type="image/svg+xml">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../assets/css/common.css">
+    <style>
+        /* ------------------------------------------------------------ Tabs */
+        .guide-tabs { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-xl); }
+        .guide-tab {
+            display: inline-flex; align-items: center; gap: var(--space-sm);
+            min-height: 44px; padding: 0 18px 0 14px;
+            font: inherit; font-size: var(--text-sm); font-weight: 600; color: var(--color-fg-muted);
+            background: var(--color-surface); border: 1px solid var(--color-line-strong); border-radius: var(--radius-pill);
+            cursor: pointer; transition: color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
+        }
+        .guide-tab svg { width: 18px; height: 18px; }
+        .guide-tab:hover { color: var(--color-fg); border-color: var(--color-fg-subtle); }
+        .guide-tab[aria-selected="true"] { color: var(--color-on-volt); background: var(--color-volt); border-color: var(--color-volt); }
+        .guide-tab:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+
+        /* ------------------------------------------------------------ Layout */
+        .guide-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: var(--space-lg); align-items: start; }
+        .guide-side { display: flex; flex-direction: column; gap: var(--space-lg); }
+        .guide-stage { padding: 0; overflow: hidden; }
+        .guide-stage__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-sm) var(--space-md); padding: var(--space-lg) var(--space-lg) 0; }
+        .guide-stage__head h2 { font-size: var(--text-2xl); font-stretch: var(--stretch-title); }
+        .guide-stage__summary { padding: var(--space-sm) var(--space-lg) 0; color: var(--color-fg-muted); max-width: 60ch; }
+        .guide-model { display: block; width: 100%; height: auto; aspect-ratio: 480 / 340; margin-top: var(--space-sm); background:
+            radial-gradient(60% 70% at 50% 55%, rgba(215, 255, 58, 0.05), transparent 70%); }
+
+        /* Phase readout and strip */
+        .guide-phase { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: var(--space-md) var(--space-lg) var(--space-sm); }
+        .guide-phase__label { font-size: var(--text-lg); font-weight: 700; color: var(--color-fg); }
+        .guide-phase__kind { font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: var(--tracking-label); text-transform: uppercase; padding: 4px 10px; border-radius: var(--radius-pill); border: 1px solid var(--color-line-strong); color: var(--color-fg-muted); }
+        .guide-phase__kind--concentric { color: var(--color-volt); border-color: var(--color-volt-line); background: var(--color-volt-soft); }
+        .guide-phase__kind--eccentric { color: var(--color-cyan); border-color: var(--color-cyan-line); background: var(--color-cyan-soft); }
+        .guide-timeline { position: relative; margin: 0 var(--space-lg); }
+        .guide-phases { display: flex; gap: 3px; margin: 0; padding: 0; list-style: none; }
+        .guide-phases__item { flex: 1 1 0; min-width: 0; height: 30px; display: flex; align-items: flex-end; padding: 0 0 4px; border-top: 4px solid var(--color-surface-3); }
+        .guide-phases__item--concentric { border-top-color: rgba(215, 255, 58, 0.35); }
+        .guide-phases__item--eccentric { border-top-color: rgba(92, 211, 245, 0.35); }
+        .guide-phases__item.is-current.guide-phases__item--concentric { border-top-color: var(--color-volt); }
+        .guide-phases__item.is-current.guide-phases__item--eccentric { border-top-color: var(--color-cyan); }
+        .guide-phases__item.is-current.guide-phases__item--hold { border-top-color: var(--color-fg-subtle); }
+        .guide-phases__label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-xs); color: var(--color-fg-subtle); }
+        .guide-phases__item.is-current .guide-phases__label { color: var(--color-fg); }
+        .guide-timeline__playhead { position: absolute; top: -4px; width: 3px; height: 12px; margin-left: -1.5px; background: var(--color-fg); border-radius: 2px; box-shadow: 0 0 0 2px var(--color-surface); pointer-events: none; }
+
+        /* Controls */
+        .guide-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-md); padding: var(--space-md) var(--space-lg) var(--space-lg); border-top: 1px solid var(--color-line); margin-top: var(--space-md); }
+        .guide-play { min-width: 120px; }
+        .guide-play svg { width: 16px; height: 16px; }
+        .guide-play .icon-play { display: none; }
+        .guide-play.is-paused .icon-play { display: block; }
+        .guide-play.is-paused .icon-pause { display: none; }
+        .guide-speed { display: flex; align-items: center; gap: var(--space-sm); margin: 0; padding: 0; border: 0; min-inline-size: 0; font-size: var(--text-sm); color: var(--color-fg-muted); }
+        .guide-toggle { display: inline-flex; align-items: center; gap: var(--space-sm); font-size: var(--text-sm); color: var(--color-fg-muted); cursor: pointer; margin-left: auto; }
+        .guide-toggle input { width: 18px; height: 18px; accent-color: var(--color-volt); }
+
+        /* Muscles */
+        .guide-legend { display: flex; flex-wrap: wrap; gap: var(--space-md); margin: var(--space-xs) 0 var(--space-md); font-size: var(--text-xs); color: var(--color-fg-subtle); }
+        .guide-legend span { display: inline-flex; align-items: center; gap: 6px; }
+        .guide-legend i { width: 10px; height: 10px; border-radius: 50%; }
+        .guide-legend .is-primary { background: var(--color-volt); }
+        .guide-legend .is-secondary { background: var(--color-cyan); }
+        .muscle-list { display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; list-style: none; }
+        .muscle-row { padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid transparent; outline: none; transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard); }
+        .muscle-row:hover, .muscle-row.is-highlighted, .muscle-row:focus-visible { background: var(--color-surface-2); border-color: var(--color-line-strong); }
+        .muscle-row__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-sm); }
+        .muscle-row__name { font-weight: 650; color: var(--color-fg); }
+        .muscle-row__role { font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-fg-subtle); }
+        .muscle-row--primary .muscle-row__role { color: var(--color-volt); }
+        .muscle-row--secondary .muscle-row__role { color: var(--color-cyan); }
+        .muscle-row__bar { height: 6px; margin-top: 8px; background: var(--color-surface-3); border-radius: var(--radius-pill); overflow: hidden; }
+        .muscle-row__bar span { display: block; height: 100%; width: 0; border-radius: inherit; }
+        .muscle-row--primary .muscle-row__bar span { background: var(--color-volt); }
+        .muscle-row--secondary .muscle-row__bar span { background: var(--color-cyan); }
+        .muscle-row__what { margin-top: 6px; font-size: var(--text-sm); color: var(--color-fg-muted); }
+
+        /* Tracker readout */
+        .guide-measure__top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-md); }
+        .guide-measure__value { font-family: var(--font-mono); font-size: var(--text-2xl); font-weight: 600; color: var(--color-fg); }
+        .guide-measure__bar { position: relative; height: 8px; margin: var(--space-sm) 0; background: var(--color-surface-3); border-radius: var(--radius-pill); overflow: hidden; }
+        .guide-measure__bar span { display: block; height: 100%; width: 0; background: var(--color-fg-subtle); }
+        .guide-measure__row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); margin-top: var(--space-sm); font-size: var(--text-sm); color: var(--color-fg-muted); }
+        .guide-measure__state { font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-warn); }
+        .guide-measure__state.is-armed { color: var(--color-cyan); }
+        .guide-measure__state.is-counted { color: var(--color-volt); }
+        .guide-measure__reps { font-family: var(--font-mono); font-weight: 600; color: var(--color-fg); }
+        .guide-measure__rule { margin-top: var(--space-md); font-size: var(--text-sm); color: var(--color-fg-muted); }
+
+        /* How-to cards */
+        .guide-howto { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-lg); margin-top: var(--space-lg); }
+        .guide-steps { counter-reset: step; list-style: none; display: flex; flex-direction: column; gap: var(--space-md); margin-top: var(--space-md); }
+        .guide-steps li { counter-increment: step; position: relative; padding-left: 40px; color: var(--color-fg-muted); }
+        .guide-steps li::before { content: counter(step); position: absolute; left: 0; top: -2px; width: 28px; height: 28px; display: grid; place-items: center; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 600; color: var(--color-on-volt); background: var(--color-volt); border-radius: 50%; }
+        .guide-howto .rich-list { margin-top: var(--space-md); }
+        .guide-track p { margin-top: var(--space-md); color: var(--color-fg-muted); }
+        .guide-track .btn { margin-top: var(--space-lg); }
+
+        @media (max-width: 1023px) {
+            .guide-layout { grid-template-columns: minmax(0, 1fr); }
+            .guide-howto { grid-template-columns: minmax(0, 1fr); }
+        }
+        @media (max-width: 599px) {
+            #main > .page-head { padding-bottom: var(--space-xl); }
+            #guide-panel { padding-top: var(--space-lg); }
+            .guide-model { aspect-ratio: 1 / 1; }
+            .guide-stage__head, .guide-stage__summary, .guide-phase, .guide-controls { padding-left: var(--space-md); padding-right: var(--space-md); }
+            .guide-timeline { margin: 0 var(--space-md); }
+            .guide-phases__label { display: none; }
+            .guide-phases__item { height: 12px; }
+            .guide-toggle { margin-left: 0; }
+        }
+    </style>
+</head>
+
+<body class="page">
+    <a href="#main" class="skip-link">Skip to main content</a>
+
+    <header>
+        <nav class="nav" aria-label="Primary">
+            <div class="nav__inner">
+                <a href="../index.html" class="nav__brand">
+                    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+                        <rect class="brand-mark__tile" width="32" height="32" rx="9"/>
+                        <path class="brand-mark__arc" d="M12.65 15.3A4.5 4.5 0 0 0 18.9 13.75"/>
+                        <path class="brand-mark__limb" d="M8 23 15 11.5 24.5 17"/>
+                        <circle class="brand-mark__joint" cx="8" cy="23" r="2.7"/>
+                        <circle class="brand-mark__joint" cx="15" cy="11.5" r="2.7"/>
+                        <circle class="brand-mark__joint" cx="24.5" cy="17" r="2.7"/>
+                    </svg>
+                    AI Fitness <span>Assistant</span>
+                </a>
+
+                <button type="button" class="nav__toggle" aria-expanded="false" aria-controls="nav-links" aria-label="Open navigation menu">
+                    <svg class="icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                        <line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="16" x2="20" y2="16"/>
+                    </svg>
+                    <svg class="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                        <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                </button>
+
+                <div class="nav__links" id="nav-links">
+                    <a href="howitworks.html" class="nav__link">How It Works</a>
+                    <a href="guides.html" class="nav__link">Guides</a>
+                    <a href="onerepmax.html" class="nav__link" data-match="strength_level.html">Calculators</a>
+                    <a href="about.html" class="nav__link">Docs</a>
+                    <a href="../dashboard.html" class="btn btn--primary nav__cta">
+                        Exercise Lab
+                        <svg class="btn__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                    </a>
+                </div>
+            </div>
+        </nav>
+    </header>
+
+    <main id="main" data-guide>
+        <section class="page-head backdrop">
+            <div class="container">
+                <span class="eyebrow">Exercise guides</span>
+                <h1 class="page-head__title">Learn the <em>movement</em></h1>
+                <p class="page-head__lede">Watch each lift done with good form and see which muscles do the work in every phase. Then track your own reps live.</p>
+                <div class="guide-tabs" role="tablist" aria-label="Exercises">
+                    <button type="button" class="guide-tab" role="tab" id="tab-squat" aria-controls="guide-panel" aria-selected="false" data-guide-tab="squat">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="4" r="2"/><path d="M12 6v5"/><path d="m12 11-5 3 2 6"/><path d="m12 11 5 3-2 6"/><path d="M6 8h12"/></svg>
+                        Squat
+                    </button>
+                    <button type="button" class="guide-tab" role="tab" id="tab-bench" aria-controls="guide-panel" aria-selected="false" data-guide-tab="bench">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"/></svg>
+                        Bench Press
+                    </button>
+                    <button type="button" class="guide-tab" role="tab" id="tab-deadlift" aria-controls="guide-panel" aria-selected="false" data-guide-tab="deadlift">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 18h16M6 18V9M18 18V9M6 9h12"/><circle cx="12" cy="5" r="2"/></svg>
+                        Deadlift
+                    </button>
+                    <button type="button" class="guide-tab" role="tab" id="tab-pullUps" aria-controls="guide-panel" aria-selected="false" data-guide-tab="pullUps">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16M8 5v4M16 5v4"/><circle cx="12" cy="12" r="2"/><path d="M12 14v6M9 22l3-2 3 2"/></svg>
+                        Pull-Ups
+                    </button>
+                    <button type="button" class="guide-tab" role="tab" id="tab-situps" aria-controls="guide-panel" aria-selected="false" data-guide-tab="situps">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="7" cy="8" r="2"/><path d="M9 10l5 3"/><path d="M14 13h4l2 5"/><path d="M4 18h16"/></svg>
+                        Sit-Ups
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <div class="container section" id="guide-panel" role="tabpanel" aria-labelledby="tab-squat">
+            <div class="guide-layout">
+                <section class="card guide-stage" aria-labelledby="guide-name">
+                    <div class="guide-stage__head">
+                        <h2 id="guide-name" data-guide-name>Squat</h2>
+                        <span class="chip" data-guide-equipment>Barbell</span>
+                    </div>
+                    <p class="guide-stage__summary" data-guide-summary></p>
+                    <svg class="guide-model" data-guide-model role="img" aria-label="Animated exercise demonstration"></svg>
+                    <div class="guide-phase">
+                        <span class="guide-phase__label" data-guide-phase>Stand tall</span>
+                        <span class="guide-phase__kind" data-guide-kind>Hold</span>
+                    </div>
+                    <div class="guide-timeline">
+                        <ol class="guide-phases" data-guide-phases aria-label="Phases of one rep"></ol>
+                        <span class="guide-timeline__playhead" data-guide-playhead aria-hidden="true"></span>
+                    </div>
+                    <div class="guide-controls">
+                        <button type="button" class="btn btn--secondary guide-play" data-guide-play aria-pressed="true">
+                            <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+                            <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>
+                            <span>Pause</span>
+                        </button>
+                        <fieldset class="guide-speed">
+                            <legend class="sr-only">Speed</legend>
+                            <span aria-hidden="true">Speed</span>
+                            <div class="segmented">
+                                <input type="radio" id="speedSlow" name="guide-speed" value="0.5">
+                                <label for="speedSlow">0.5×</label>
+                                <input type="radio" id="speedNormal" name="guide-speed" value="1" checked>
+                                <label for="speedNormal">1×</label>
+                            </div>
+                        </fieldset>
+                        <label class="guide-toggle">
+                            <input type="checkbox" data-guide-skeleton>
+                            Show what the tracker sees
+                        </label>
+                    </div>
+                </section>
+
+                <div class="guide-side">
+                    <section class="card" aria-labelledby="muscles-title">
+                        <h2 class="card__title" id="muscles-title">Muscles worked</h2>
+                        <div class="guide-legend"><span><i class="is-primary"></i>Primary</span><span><i class="is-secondary"></i>Secondary or stabiliser</span><span>Brighter = working harder</span></div>
+                        <ul class="muscle-list" data-guide-muscles></ul>
+                    </section>
+                    <section class="card guide-measure" aria-labelledby="measure-title">
+                        <h2 class="card__title" id="measure-title">What the tracker measures</h2>
+                        <div class="guide-measure__top">
+                            <span data-guide-measure-label>Knee angle</span>
+                            <span class="guide-measure__value" data-guide-angle>0°</span>
+                        </div>
+                        <div class="guide-measure__bar" aria-hidden="true"><span data-guide-angle-bar></span></div>
+                        <div class="guide-measure__row">
+                            <span class="guide-measure__state" data-guide-state>Waiting for the start position</span>
+                            <span>Demo reps: <span class="guide-measure__reps" data-guide-reps>0</span></span>
+                        </div>
+                        <p class="guide-measure__rule" data-guide-rule></p>
+                    </section>
+                </div>
+            </div>
+
+            <div class="guide-howto">
+                <section class="card" aria-labelledby="steps-title">
+                    <h2 class="card__title" id="steps-title">How to do it</h2>
+                    <ol class="guide-steps" data-guide-steps></ol>
+                </section>
+                <section class="card" aria-labelledby="mistakes-title">
+                    <h2 class="card__title" id="mistakes-title">Common mistakes</h2>
+                    <ul class="rich-list" data-guide-mistakes></ul>
+                </section>
+                <section class="card guide-track" aria-labelledby="track-title">
+                    <h2 class="card__title" id="track-title">Track it live</h2>
+                    <p data-guide-camera></p>
+                    <p>The tracker counts only full reps and shows form cues as you go. Video stays on your device.</p>
+                    <a class="btn btn--primary btn--block" href="../exercises/squat_web.html" data-guide-tracker>
+                        <span>Open the squat tracker</span>
+                        <svg class="btn__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                    </a>
+                </section>
+            </div>
+        </div>
+    </main>
+
+    <footer class="footer">
+        <div class="container footer__grid">
+            <div class="footer__brand">
+                <a href="../index.html" class="nav__brand">
+                    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+                        <rect class="brand-mark__tile" width="32" height="32" rx="9"/>
+                        <path class="brand-mark__arc" d="M12.65 15.3A4.5 4.5 0 0 0 18.9 13.75"/>
+                        <path class="brand-mark__limb" d="M8 23 15 11.5 24.5 17"/>
+                        <circle class="brand-mark__joint" cx="8" cy="23" r="2.7"/>
+                        <circle class="brand-mark__joint" cx="15" cy="11.5" r="2.7"/>
+                        <circle class="brand-mark__joint" cx="24.5" cy="17" r="2.7"/>
+                    </svg>
+                    AI Fitness <span>Assistant</span>
+                </a>
+                <p class="footer__text">A Computer Science &amp; AI senior capstone exploring real-time pose estimation and rep analysis with MediaPipe Pose, entirely in the browser.</p>
+            </div>
+            <nav aria-label="Project">
+                <p class="footer__heading">Project</p>
+                <ul class="footer__links">
+                    <li><a href="../index.html">Overview</a></li>
+                    <li><a href="howitworks.html">How it works</a></li>
+                    <li><a href="about.html">Documentation</a></li>
+                </ul>
+            </nav>
+            <nav aria-label="Lab">
+                <p class="footer__heading">Lab</p>
+                <ul class="footer__links">
+                    <li><a href="../dashboard.html">All exercise models</a></li>
+                    <li><a href="guides.html">Exercise guides</a></li>
+                    <li><a href="../exercises/squat_web.html">Squat tracker</a></li>
+                    <li><a href="../exercises/bench_press_web.html">Bench press tracker</a></li>
+                </ul>
+            </nav>
+            <nav aria-label="Tools">
+                <p class="footer__heading">Tools</p>
+                <ul class="footer__links">
+                    <li><a href="onerepmax.html">1RM calculator</a></li>
+                    <li><a href="strength_level.html">Strength level</a></li>
+                </ul>
+            </nav>
+        </div>
+        <div class="container">
+            <div class="footer__base">
+                <span>Academic capstone · for educational demonstration only</span>
+                <span>Inference runs 100% on-device</span>
+            </div>
+        </div>
+    </footer>
+
+    <script src="../assets/js/ui.js"></script>
+    <script src="../assets/js/guides.js"></script>
+</body>
+
+</html>

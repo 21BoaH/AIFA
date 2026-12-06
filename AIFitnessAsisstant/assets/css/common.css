@@ -1164,6 +1164,25 @@ body.lab {
 .lab__back:hover { color: var(--color-fg); border-color: var(--color-fg-subtle); background: var(--color-surface-3); }
 .lab__back svg { width: 16px; height: 16px; }
 
+/* Link from a tracker to its exercise guide */
+.lab__howto {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-height: 44px;
+    padding: 10px 14px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--color-volt);
+    text-decoration: none;
+    background: var(--color-volt-soft);
+    border: 1px solid var(--color-volt-line);
+    border-radius: var(--radius-md);
+    transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
+}
+.lab__howto:hover { background: rgba(215, 255, 58, 0.16); border-color: var(--color-volt); }
+.lab__howto svg { width: 18px; height: 18px; flex-shrink: 0; }
+
 .lab__title {
     margin-top: var(--space-sm);
     font-size: clamp(1.75rem, 2.6vw, 2.25rem);
@@ -1526,6 +1545,7 @@ body.lab:has(#stopButton:not(:disabled)) .rep-progress-bar-container { display: 
     .lab__panel > .lab__back,
     .lab__panel > .lab__title,
     .lab__panel > .progress-indicator,
+    .lab__panel > .lab__howto,
     .lab__panel > .lab__controls { grid-column: 1 / -1; }
     .lab__panel > .lab__back { justify-self: start; }
     .lab__title { margin-top: var(--space-xs); }
