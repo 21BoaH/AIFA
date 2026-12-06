@@ -201,7 +201,9 @@ The model is plain SVG and JavaScript, with no dependencies, so it also works of
 the torso to keep the bar over mid-foot, the deadlift bar travels straight up and down, and the push-up pivots on the
 toes as one straight line. To add an exercise, register it with `GuideKit.define()` in `guides-data.js` (a pose
 function, its equipment, a timeline of phases, the muscles it works, the tracker's rules and the how-to text) and add
-its key to a group in `GuideKit.groups()`. The picker is built from the groups.
+its key to a group in `GuideKit.groups()`. The picker is built from the groups. When you change either script,
+raise the `?v=` number on both script tags in `pages/guides.html`, so browsers fetch the new files instead of
+pairing the new page with an old cached script.
 
 ## Project structure
 
