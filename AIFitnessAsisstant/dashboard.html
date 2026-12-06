@@ -92,6 +92,29 @@
             .lab-head__stats { justify-self: stretch; }
             .lab-head__stats > div { padding: 14px 16px; }
         }
+        /* Pointer to the exercise guides */
+        .guide-promo {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr) auto;
+            align-items: center;
+            gap: var(--space-lg);
+            margin-bottom: var(--space-3xl);
+            padding: var(--space-lg);
+            text-decoration: none;
+            background: linear-gradient(100deg, var(--color-volt-soft), transparent 60%), var(--color-surface);
+            border: 1px solid var(--color-volt-line);
+            border-radius: var(--radius-lg);
+            transition: border-color var(--motion-fast) var(--ease-standard), transform var(--motion-base) var(--ease-out);
+        }
+        .guide-promo:hover { border-color: var(--color-volt); transform: translateY(-2px); }
+        .guide-promo__icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--radius-md); background: var(--color-volt); color: var(--color-on-volt); }
+        .guide-promo__icon svg { width: 26px; height: 26px; }
+        .guide-promo__title { font-size: var(--text-lg); font-weight: 700; color: var(--color-fg); }
+        .guide-promo__text { margin-top: 2px; font-size: var(--text-sm); color: var(--color-fg-muted); }
+        @media (max-width: 599px) {
+            .guide-promo { grid-template-columns: auto minmax(0, 1fr); }
+            .guide-promo .btn { grid-column: 1 / -1; }
+        }
     </style>
 </head>
 
@@ -124,6 +147,7 @@
 
                 <div class="nav__links" id="nav-links">
                     <a href="pages/howitworks.html" class="nav__link">How It Works</a>
+                    <a href="pages/guides.html" class="nav__link">Guides</a>
                     <a href="pages/onerepmax.html" class="nav__link" data-match="strength_level.html">Calculators</a>
                     <a href="pages/about.html" class="nav__link">Docs</a>
                     <a href="dashboard.html" class="btn btn--primary nav__cta">
@@ -167,6 +191,15 @@
         </section>
 
         <div class="container section">
+
+            <a class="guide-promo" href="pages/guides.html">
+                <span class="guide-promo__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z" fill="currentColor"/></svg></span>
+                <span>
+                    <span class="guide-promo__title">New to a lift? Watch the exercise guides</span>
+                    <span class="guide-promo__text" style="display:block">An animated model shows the squat, bench press, deadlift, pull-up and sit-up, with the working muscles lighting up in every phase.</span>
+                </span>
+                <span class="btn btn--secondary">Open the guides</span>
+            </a>
 
             <!-- ------------------------------------------ Chest & Shoulders -->
             <section class="group" id="grp-chest" aria-labelledby="grp-chest-title">
@@ -627,6 +660,7 @@
                 <p class="footer__heading">Lab</p>
                 <ul class="footer__links">
                     <li><a href="dashboard.html">All exercise models</a></li>
+                    <li><a href="pages/guides.html">Exercise guides</a></li>
                     <li><a href="exercises/squat_web.html">Squat tracker</a></li>
                     <li><a href="exercises/bench_press_web.html">Bench press tracker</a></li>
                 </ul>
