@@ -1,22 +1,25 @@
 /* Exercise guides: an animated figure performs each lift while the muscles doing the work light up.
  *
- * The figure is drawn in SVG from a side view and posed by forward kinematics: each exercise gives a few
- * joint angles for its start and end positions, and the animation eases between them along a timeline of
- * phases (lowering, pausing, lifting). Muscles are shapes attached to the body segments; how brightly each
- * one glows follows the phase: hardest while lifting (concentric), less while lowering (eccentric), least
- * when the weight is resting. No dependencies, so it also works inside the Android and iOS apps.
+ * This file is the engine: geometry, the side-view and front-view figures, equipment, the tracker rules
+ * and the page. The exercises themselves (poses, phases, muscles, how-to text) are in guides-data.js,
+ * which registers them with GuideKit.define().
+ *
+ * The figure is drawn in SVG and posed by forward kinematics: each exercise turns a movement position m
+ * into joint positions, and the animation eases m along a timeline of phases (lowering, pausing,
+ * lifting). Muscles are shapes attached to the body segments; how brightly each one glows follows the
+ * phase: hardest while lifting (concentric), less while lowering (eccentric), least at rest. No
+ * dependencies, so it also works offline inside the Android and iOS apps.
  */
 (function () {
     'use strict';
 
     var SVGNS = 'http://www.w3.org/2000/svg';
     var GROUND = 322;
-    var DEADLIFT_PLATE = 32;            // 45 cm plates: the bar starts 22.5 cm off the floor
     // Segment lengths in SVG units (about 1.4 per cm for a 175 cm person)
-    var L = { shank: 62, thigh: 64, torso: 74, neck: 17, head: 14, upper: 44, fore: 40, foot: 25, heel: 8 };
+    var L = { shank: 62, thigh: 64, torso: 74, neck: 17, head: 14, upper: 44, fore: 40, foot: 25, heel: 8, shoulderW: 54, hipW: 26 };
 
     var COLORS = {
-        body: '#2C333E', bodyFar: '#1B2028', muscle: '#374050', line: '#48515F',
+        body: '#2C333E', bodyFar: '#20262F', muscle: '#374050', line: '#48515F',
         primary: '#D7FF3A', secondary: '#5CD3F5', metal: '#8A93A1', prop: '#20252D', propEdge: '#3A4250'
     };
 
@@ -29,11 +32,13 @@
     function lerp(a, b, t) { return a + (b - a) * t; }
     function lerpP(a, b, t) { return [lerp(a[0], b[0], t), lerp(a[1], b[1], t)]; }
     function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+    function smooth(t) { return t * t * (3 - 2 * t); }
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
     function unit(a, b) {
         var dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy) || 1;
         return [dx / d, dy / d, d];
     }
+    function dirOf(a, b) { return Math.atan2(b[0] - a[0], a[1] - b[1]) * 180 / Math.PI; }
     // Knee or elbow for a root and an end point: two bones of lengths l1 and l2, bending to the side given
     // by sign (+1 bends clockwise from the root-to-end line, on screen)
     function ik(root, end, l1, l2, sign) {
@@ -43,7 +48,7 @@
         var h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
         return [root[0] + u[0] * a - u[1] * h * sign, root[1] + u[1] * a + u[0] * h * sign];
     }
-    // An elbow that swings out to the side looks shorter from the side: pull it towards the shoulder-hand line
+    // An elbow that swings out to the side looks shorter from the side: pull it towards the root-end line
     function foreshorten(elbow, root, end, k) {
         var u = unit(root, end);
         var t = (elbow[0] - root[0]) * u[0] + (elbow[1] - root[1]) * u[1];
@@ -54,6 +59,19 @@
     function jointAngle(a, b, c) {
         var u = unit(b, a), v = unit(b, c);
         return Math.acos(clamp(u[0] * v[0] + u[1] * v[1], -1, 1)) * 180 / Math.PI;
+    }
+    // Blend two poses joint by joint (for multi-stage movements such as the burpee)
+    function blendPoses(a, b, t) {
+        var out = {};
+        Object.keys(a).forEach(function (k) {
+            var va = a[k], vb = b[k];
+            if (vb === undefined) out[k] = va;
+            else if (typeof va === 'number') out[k] = lerp(va, vb, t);
+            else if (Array.isArray(va)) out[k] = lerpP(va, vb, t);
+            else if (va && typeof va === 'object') out[k] = blendPoses(va, vb, t);
+            else out[k] = t < 0.5 ? va : vb;
+        });
+        return out;
     }
     function fmt(n) { return Math.round(n * 10) / 10; }
     // Smooth closed path through points (Catmull-Rom as cubic Béziers)
@@ -80,7 +98,7 @@
     function at(seg, t, off) {
         return [seg.a[0] + seg.u[0] * seg.len * t + seg.n[0] * off, seg.a[1] + seg.u[1] * seg.len * t + seg.n[1] * off];
     }
-    // Torso depth in front of and behind the hip-shoulder line, from the hips (t = 0) to the shoulders (t = 1)
+    // Side view: torso depth in front of and behind the hip-shoulder line, from hips (t = 0) to shoulders (t = 1)
     var TORSO_T = [-0.07, 0.0, 0.16, 0.34, 0.52, 0.7, 0.85, 0.96, 1.05];
     var TORSO_F = [9, 13, 13, 12.5, 14, 16.5, 17, 13, 7];
     var TORSO_B = [11, 18, 15, 12, 13, 15, 16, 14, 7];
@@ -129,7 +147,7 @@
     }
 
     // Where each muscle sits on the side-view figure
-    var MUSCLE_SHAPES = {
+    var SIDE_SHAPES = {
         glutes:     { seg: 'torso', t: [-0.16, 0.2],  side: -1,  w: 17, peak: 0.42 },
         lowerBack:  { seg: 'torso', t: [0.06, 0.5],   side: -1,  w: 9 },
         lats:       { seg: 'torso', t: [0.36, 0.9],   side: -1,  w: 16, peak: 0.66 },
@@ -141,6 +159,7 @@
         hipFlexors: { seg: 'thigh', t: [-0.08, 0.28], side: 1,   w: 10 },
         quads:      { seg: 'thigh', t: [0.12, 0.92],  side: 1,   w: 15, peak: 0.42 },
         hamstrings: { seg: 'thigh', t: [0.12, 0.9],   side: -1,  w: 13 },
+        adductors:  { seg: 'thigh', t: [0.04, 0.5],   side: 0.2, w: 9 },
         calves:     { seg: 'shank', t: [0.06, 0.6],   side: -1,  w: 12, peak: 0.35 },
         delts:      { seg: 'upper', t: [-0.18, 0.38], side: 0,   w: 21, peak: 0.36 },
         biceps:     { seg: 'upper', t: [0.24, 0.86],  side: 1,   w: 10 },
@@ -148,298 +167,140 @@
         forearms:   { seg: 'fore',  t: [0.04, 0.62],  side: 0.15, w: 10, peak: 0.3 }
     };
     // Drawing order: what is further from the viewer first
-    var LAYERS = {
-        legs: ['hipFlexors', 'quads', 'hamstrings', 'calves'],
-        torso: ['glutes', 'lowerBack', 'lats', 'abs', 'obliques', 'chest', 'upperBack'],
-        neck: ['traps'],
-        arm: ['triceps', 'biceps', 'forearms', 'delts']
-    };
+    var LEG_MUSCLES = ['adductors', 'hipFlexors', 'quads', 'hamstrings', 'calves'];
+    var TORSO_MUSCLES = ['glutes', 'lowerBack', 'lats', 'abs', 'obliques', 'chest', 'upperBack'];
+    var ARM_MUSCLES = ['triceps', 'biceps', 'forearms', 'delts'];
+
     var MUSCLE_NAMES = {
         quads: 'Quadriceps', glutes: 'Glutes', hamstrings: 'Hamstrings', lowerBack: 'Lower back', abs: 'Abs',
         obliques: 'Obliques', calves: 'Calves', chest: 'Chest', triceps: 'Triceps', delts: 'Shoulders',
         biceps: 'Biceps', lats: 'Lats', upperBack: 'Upper back', traps: 'Traps', forearms: 'Forearms',
-        hipFlexors: 'Hip flexors'
+        hipFlexors: 'Hip flexors', adductors: 'Inner thighs'
     };
 
-    /* ------------------------------------------------------------------ poses */
-    // Each pose returns the joints for a movement position m (0 = start, 1 = the far end of the rep)
-    function legFromAnkle(ankle, shank, thigh) {
-        var knee = polar(ankle, L.shank, shank);
-        return { ankle: ankle, knee: knee, hip: polar(knee, L.thigh, thigh) };
-    }
-    function finishUpper(j, torsoDeg, headDeg) {
-        j.shoulder = polar(j.hip, L.torso, torsoDeg);
-        j.neckBase = polar(j.shoulder, 3, torsoDeg);
-        j.head = polar(j.neckBase, L.neck + 4, headDeg);
-        j.headDeg = headDeg;
-        return j;
-    }
-    function feet(j, toward) {
-        // Heel behind the ankle, toes forward, both on the floor
-        j.heel = [j.ankle[0] - L.heel * toward, GROUND - 3];
-        j.toe = [j.ankle[0] + L.foot * toward, GROUND - 2];
-        return j;
+    function el(name, attrs, parent) {
+        var node = document.createElementNS(SVGNS, name);
+        for (var k in attrs) node.setAttribute(k, attrs[k]);
+        if (parent) parent.appendChild(node);
+        return node;
     }
 
-    var POSES = {
-        squat: function (m) {
-            var e = m;
-            var ankle = [234, GROUND - 9];
-            var j = legFromAnkle(ankle, lerp(2, 33, e), lerp(0, -95, e));
-            // Balance: lean the torso just enough to keep the bar over mid-foot
-            var torso = Math.asin(clamp((ankle[0] + 11 - j.hip[0]) / L.torso, -0.2, 0.9)) * 180 / Math.PI;
-            finishUpper(j, torso, torso * 0.35);
-            // Bar across the upper back; hands hold it, elbows pointing down and back
-            j.bar = polar(polar(j.shoulder, 7, torso - 90), 2, torso + 180);
-            j.elbow = polar(j.shoulder, 32, torso + 204);
-            j.wrist = j.bar;
-            return feet(j, 1);
-        },
-        bench: function (m) {
-            var j = { hip: [284, 237] };
-            finishUpper(j, 272, 270);
-            j.ankle = [354, GROUND - 9];
-            j.knee = ik(j.hip, j.ankle, L.thigh, L.shank, -1);
-            feet(j, 1);
-            // The bar comes down to the lower chest and presses back up over the shoulders (a slight J-curve)
-            var top = [j.shoulder[0] + 2, j.shoulder[1] - (L.upper + L.fore) + 1];
-            var chest = [j.shoulder[0] + 19, j.shoulder[1] - 20];
-            j.bar = [lerp(top[0], chest[0], Math.pow(m, 1.4)), lerp(top[1], chest[1], m)];
-            j.wrist = j.bar;
-            j.elbow = foreshorten(ik(j.shoulder, j.wrist, L.upper, L.fore, 1), j.shoulder, j.wrist, 0.8);
-            return j;
-        },
-        deadlift: function (m) {
-            var e = m;
-            var ankle = [236, GROUND - 9];
-            // Shins stay vertical until the bar is low, so the knees are out of its way
-            var j = legFromAnkle(ankle, 11 * Math.pow(e, 2.2), lerp(0, -71, e));
-            // The bar moves straight up and down over mid-foot, from the floor (resting on 45 cm plates) to
-            // arm's length at lockout. Straight arms reach it from the shoulders, which fixes the torso angle.
-            var arm = L.upper + L.fore;
-            var barX = ankle[0] + 11;
-            var top = Math.sqrt(arm * arm - 100);
-            var standing = polar(ankle, L.shank + L.thigh + L.torso, 0);
-            var barY = lerp(standing[1] + top, GROUND - DEADLIFT_PLATE, e);
-            j.bar = [barX, barY];
-            var reach = unit(j.hip, j.bar);
-            var a = (L.torso * L.torso - arm * arm + reach[2] * reach[2]) / (2 * reach[2]);
-            var h = Math.sqrt(Math.max(0, L.torso * L.torso - a * a));
-            j.shoulder = [j.hip[0] + reach[0] * a + reach[1] * h, j.hip[1] + reach[1] * a - reach[0] * h];
-            var torso = Math.atan2(j.shoulder[0] - j.hip[0], j.hip[1] - j.shoulder[1]) * 180 / Math.PI;
-            j.neckBase = polar(j.shoulder, 3, torso);
-            j.headDeg = torso * 0.72;
-            j.head = polar(j.neckBase, L.neck + 4, j.headDeg);
-            j.elbow = lerpP(j.shoulder, j.bar, L.upper / arm);
-            j.wrist = j.bar;
-            return feet(j, 1);
-        },
-        pullUps: function (m) {
-            var e = m;
-            var bar = [240, 26];
-            var j = { bar: bar, wrist: [bar[0] - 1, bar[1] + 3] };
-            j.shoulder = lerpP([bar[0] - 4, bar[1] + 92], [bar[0] - 15, bar[1] + 13], e);
-            j.elbow = foreshorten(ik(j.shoulder, j.wrist, L.upper, L.fore, 1), j.shoulder, j.wrist, 0.5);
-            var lean = lerp(2, 12, e);          // hips drift forward as the chest rises to the bar
-            j.hip = polar(j.shoulder, L.torso, 180 - lean);
-            var torso = 360 - lean;
-            j.neckBase = polar(j.shoulder, 3, torso);
-            j.headDeg = lerp(-4, -22, e);       // chin up and over the bar at the top
-            j.head = polar(j.neckBase, L.neck + 4, j.headDeg);
-            // Legs hang with the knees a little bent, feet together
-            j.knee = polar(j.hip, L.thigh, 180 - lean + lerp(4, 14, e));
-            j.ankle = polar(j.knee, L.shank, 180 - lean + lerp(28, 40, e));
-            j.heel = polar(j.ankle, L.heel, 360 - lean + 30);
-            j.toe = polar(j.ankle, L.foot * 0.9, 180 - lean + 62);
-            return j;
-        },
-        situps: function (m) {
-            var e = m;
-            var j = { hip: [236, GROUND - 17] };
-            var torso = lerp(271, 366, e);      // from lying flat to sitting up tall
-            finishUpper(j, torso, torso + lerp(14, 22, e));
-            j.ankle = [304, GROUND - 9];
-            j.knee = ik(j.hip, j.ankle, L.thigh, L.shank, -1);
-            feet(j, 1);
-            // Arms crossed over the chest
-            var seg = segment(j.hip, j.shoulder, 0, 0, true);
-            j.elbow = at(seg, 0.5, 21);
-            j.wrist = at(seg, 0.9, 16);
-            return j;
+    /* ------------------------------------------------------------------ equipment */
+    // Props draw into the layer behind or in front of the figure, and record their extent so the camera can
+    // frame the whole scene
+    function Props(back, front) {
+        this.back = back;
+        this.front = front;
+        this.points = [];
+    }
+    Props.prototype.extent = function (x0, y0, x1, y1) { this.points.push([x0, y0], [x1, y1]); };
+    Props.prototype.add = function (layer, name, attrs) {
+        var g = layer === 'front' ? this.front : this.back;
+        if (g) el(name, attrs, g);
+    };
+    Props.prototype.rect = function (x, y, w, h, opts) {
+        opts = opts || {};
+        this.extent(x, y, x + w, y + h);
+        this.add(opts.front ? 'front' : 'back', 'rect', { x: fmt(x), y: fmt(y), width: fmt(w), height: fmt(h), rx: opts.rx === undefined ? 3 : opts.rx,
+            fill: opts.fill || COLORS.prop, stroke: opts.stroke || COLORS.propEdge, 'stroke-width': 1.2 });
+    };
+    Props.prototype.line = function (a, b, width, opts) {
+        opts = opts || {};
+        this.extent(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
+        this.add(opts.front ? 'front' : 'back', 'line', { x1: fmt(a[0]), y1: fmt(a[1]), x2: fmt(b[0]), y2: fmt(b[1]),
+            stroke: opts.color || COLORS.propEdge, 'stroke-width': width, 'stroke-linecap': 'round' });
+    };
+    // Plates are drawn behind the figure so they never hide a working muscle; the bar end stays in front
+    Props.prototype.plate = function (c, r) {
+        this.extent(c[0] - r, c[1] - r, c[0] + r, c[1] + r);
+        this.add('back', 'circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: r, fill: '#1A1F27', stroke: COLORS.metal, 'stroke-width': 2.2 });
+        this.add('back', 'circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: fmt(r * 0.62), fill: 'none', stroke: COLORS.metal, 'stroke-opacity': 0.35, 'stroke-width': 1 });
+        this.add('front', 'circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: 4.5, fill: COLORS.metal });
+    };
+    // Seen end-on. In the near hand it is drawn in front of the body; in the far hand, behind it.
+    Props.prototype.dumbbell = function (c, near) {
+        this.extent(c[0] - 10, c[1] - 10, c[0] + 10, c[1] + 10);
+        this.add(near ? 'front' : 'back', 'circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: 10, fill: '#1A1F27', stroke: COLORS.metal, 'stroke-width': 2 });
+        this.add(near ? 'front' : 'back', 'circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: 3, fill: COLORS.metal });
+    };
+    // Front view: a dumbbell is a short handle with a head at each end
+    Props.prototype.dumbbellFront = function (c, deg) {
+        var a = polar(c, 11, deg + 90), b = polar(c, 11, deg - 90);
+        this.extent(c[0] - 16, c[1] - 16, c[0] + 16, c[1] + 16);
+        this.add('front', 'line', { x1: fmt(a[0]), y1: fmt(a[1]), x2: fmt(b[0]), y2: fmt(b[1]), stroke: COLORS.metal, 'stroke-width': 3 });
+        [a, b].forEach(function (p) {
+            this.add('front', 'circle', { cx: fmt(p[0]), cy: fmt(p[1]), r: 5, fill: '#1A1F27', stroke: COLORS.metal, 'stroke-width': 2 });
+        }, this);
+    };
+    Props.prototype.kettlebell = function (c, deg) {
+        var body = polar(c, 13, deg);
+        this.extent(body[0] - 12, body[1] - 12, body[0] + 12, body[1] + 12);
+        this.add('back', 'circle', { cx: fmt(body[0]), cy: fmt(body[1]), r: 11, fill: '#1A1F27', stroke: COLORS.metal, 'stroke-width': 2.2 });
+        this.add('front', 'circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: 3.5, fill: COLORS.metal });
+    };
+    Props.prototype.circle = function (c, r, opts) {
+        opts = opts || {};
+        this.extent(c[0] - r, c[1] - r, c[0] + r, c[1] + r);
+        this.add(opts.front ? 'front' : 'back', 'circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: r, fill: opts.fill || COLORS.metal });
+    };
+    Props.prototype.ball = function (c, r) {
+        this.extent(c[0] - r, c[1] - r, c[0] + r, c[1] + r);
+        this.add('front', 'circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: r, fill: '#1A1F27', stroke: COLORS.metal, 'stroke-width': 2 });
+    };
+    Props.prototype.bench = function (x0, x1, top) {
+        this.rect(x0, top, x1 - x0, 11, { rx: 4 });
+        this.rect(x0 + 16, top + 11, 8, GROUND - top - 11, { rx: 1 });
+        this.rect(x1 - 24, top + 11, 8, GROUND - top - 11, { rx: 1 });
+    };
+    Props.prototype.mat = function (x0, x1) { this.rect(x0, GROUND - 5, x1 - x0, 6, { rx: 3 }); };
+
+    /* ------------------------------------------------------------------ front view */
+    // Front view: the figure faces the viewer. "L" joints are on the right of the screen.
+    function frontTorso(j) {
+        var len = Math.hypot(j.neck[0] - j.pelvis[0], j.neck[1] - j.pelvis[1]);
+        var u = unit(j.pelvis, j.neck), r = [-u[1], u[0]], sx = j.torsoScale || 1;
+        var p = function (x, t) { return [j.pelvis[0] + u[0] * len * t + r[0] * x * sx, j.pelvis[1] + u[1] * len * t + r[1] * x * sx]; };
+        // Offsets from a shoulder joint: x outwards (s = 1 for the screen-right side), y up the torso
+        p.near = function (shoulder, s, x, y) { return [shoulder[0] + r[0] * x * s + u[0] * y, shoulder[1] + r[1] * x * s + u[1] * y]; };
+        return p;
+    }
+    function frontTorsoPath(j) {
+        var p = frontTorso(j), sL = j.shoulderL, sR = j.shoulderR;
+        return smoothPath([
+            p(7, 1.04), p.near(sL, 1, 2, 6), p.near(sL, 1, 4, -4), p(24, 0.74), p(19, 0.5), p(19, 0.3), p(21, 0.1), p(17, -0.06),
+            p(0, -0.12), p(-17, -0.06), p(-21, 0.1), p(-19, 0.3), p(-19, 0.5), p(-24, 0.74), p.near(sR, -1, 4, -4), p.near(sR, -1, 2, 6), p(-7, 1.04)
+        ]);
+    }
+    // Muscle shapes on the front torso, in torso coordinates (x across, t from pelvis to neck)
+    function frontTorsoMuscle(j, id, s) {
+        var p = frontTorso(j);
+        switch (id) {
+            case 'chest': return smoothPath([p(2 * s, 0.9), p(13 * s, 0.93), p(22 * s, 0.86), p(21 * s, 0.73), p(11 * s, 0.68), p(2 * s, 0.72)]);
+            case 'abs': return smoothPath([p(-6, 0.64), p(6, 0.64), p(7, 0.4), p(6, 0.12), p(0, 0.05), p(-6, 0.12), p(-7, 0.4)]);
+            case 'obliques': return smoothPath([p(11 * s, 0.6), p(17 * s, 0.56), p(18 * s, 0.32), p(15 * s, 0.14), p(11 * s, 0.24), p(10 * s, 0.44)]);
+            case 'traps':
+                var sh = s > 0 ? j.shoulderL : j.shoulderR;
+                return smoothPath([p(5 * s, 1.07), p.near(sh, s, -9, 7), p.near(sh, s, -2, 4), p.near(sh, s, -7, 0), p(6 * s, 0.97)]);
+            case 'glutes': return smoothPath([p(14 * s, 0.2), p(21 * s, 0.12), p(20 * s, -0.02), p(15 * s, -0.04), p(13 * s, 0.08)]);
+            case 'lats': return smoothPath([p(20 * s, 0.8), p(24 * s, 0.74), p(21 * s, 0.56), p(18 * s, 0.6)]);
+            default: return null;
         }
+    }
+    var FRONT_LIMB_SHAPES = {
+        delts: { seg: 'upper', t: [-0.2, 0.38], side: 0, w: 20, peak: 0.36 },
+        biceps: { seg: 'upper', t: [0.24, 0.86], side: 0, w: 9 },
+        forearms: { seg: 'fore', t: [0.04, 0.6], side: 0, w: 9, peak: 0.3 },
+        quads: { seg: 'thigh', t: [0.1, 0.9], side: 0, w: 16, peak: 0.42 },
+        adductors: { seg: 'thigh', t: [0.02, 0.55], side: 'inner', w: 8 },
+        hipFlexors: { seg: 'thigh', t: [-0.06, 0.26], side: 'inner', w: 9 },
+        calves: { seg: 'shank', t: [0.06, 0.55], side: 'inner', w: 9, peak: 0.35 }
     };
 
-    /* ------------------------------------------------------------------ exercises */
-    // Timeline phases: kind is concentric (lifting), eccentric (lowering) or hold; `to` is the movement
-    // position the phase ends at; effort is how hard a hold is (a weight resting on the rack scores low).
-    // Muscles: [id, role, weight, steady]: steady muscles brace the body throughout instead of moving it.
-    var EXERCISES = {
-        squat: {
-            name: 'Squat', equipment: 'Barbell · back squat', tracker: 'squat_web.html', trackerLabel: 'Open the squat tracker',
-            summary: 'Sit back and down between your heels until your thighs pass parallel, then drive up to standing.',
-            timeline: [
-                { label: 'Stand tall', kind: 'hold', to: 0, dur: 0.8, effort: 0.12 },
-                { label: 'Sit back and down', kind: 'eccentric', to: 1, dur: 1.8 },
-                { label: 'Pause at depth', kind: 'hold', to: 1, dur: 0.35, effort: 0.6 },
-                { label: 'Drive up', kind: 'concentric', to: 0, dur: 1.3 }
-            ],
-            muscles: [
-                ['quads', 'primary', 1, false, 'Straighten the knees to stand up'],
-                ['glutes', 'primary', 0.95, false, 'Extend the hips out of the bottom'],
-                ['hamstrings', 'secondary', 0.5, false, 'Help extend the hips'],
-                ['lowerBack', 'secondary', 0.6, true, 'Hold the spine neutral under the bar'],
-                ['abs', 'secondary', 0.5, true, 'Brace the trunk', 'Core'],
-                ['calves', 'secondary', 0.4, true, 'Keep the feet planted and balanced']
-            ],
-            measure: { label: 'Knee angle', joints: ['hip', 'knee', 'ankle'], arm: { below: 100 }, count: { above: 160 },
-                rule: 'A rep arms when the knee bends past 100° and counts when you stand back up past 160° (hips extended too).' },
-            steps: [
-                'Set the bar across your upper back, feet shoulder-width apart, toes turned out a little.',
-                'Breathe in, brace your core, and bend at the hips and knees together.',
-                'Sit down until your hip crease drops below your knees. Keep your chest up and your knees over your toes.',
-                'Drive through your whole foot and stand tall, hips and knees fully straight.'
-            ],
-            mistakes: [
-                ['Knees caving in', 'push them out in line with your toes.'],
-                ['Heels lifting', 'keep your weight over mid-foot.'],
-                ['Chest dropping forward', 'the tracker flags it as KEEP YOUR CHEST UP.'],
-                ['Stopping short', 'half squats don’t count, so go below parallel.']
-            ],
-            camera: 'Stand side-on to the camera with your whole body in frame.'
-        },
-        bench: {
-            name: 'Bench Press', equipment: 'Barbell · flat bench', tracker: 'bench_press_web.html', trackerLabel: 'Open the bench press tracker',
-            summary: 'Lower the bar to your chest under control and press it back up to straight arms.',
-            timeline: [
-                { label: 'Lock out', kind: 'hold', to: 0, dur: 0.7, effort: 0.2 },
-                { label: 'Lower to the chest', kind: 'eccentric', to: 1, dur: 1.6 },
-                { label: 'Touch', kind: 'hold', to: 1, dur: 0.3, effort: 0.65 },
-                { label: 'Press up', kind: 'concentric', to: 0, dur: 1.2 }
-            ],
-            muscles: [
-                ['chest', 'primary', 1, false, 'Drive the arms up and together'],
-                ['triceps', 'primary', 0.85, false, 'Straighten the elbows to lock out'],
-                ['delts', 'primary', 0.75, false, 'Front of the shoulders help press', 'Front delts'],
-                ['lats', 'secondary', 0.35, true, 'Keep the shoulders stable on the bench'],
-                ['forearms', 'secondary', 0.35, true, 'Grip and stack the wrists over the elbows']
-            ],
-            measure: { label: 'Elbow angle', joints: ['shoulder', 'elbow', 'wrist'], arm: { below: 90 }, count: { above: 160 },
-                rule: 'A rep arms when the elbow bends past 90° with the bar at your chest and counts at lockout past 160°.' },
-            steps: [
-                'Lie with your eyes under the bar, feet flat, and your shoulder blades squeezed together.',
-                'Grip a little wider than your shoulders and unrack the bar to straight arms over your shoulders.',
-                'Lower it under control to your lower chest, elbows about 45° from your sides.',
-                'Press up and slightly back until your elbows lock out over your shoulders.'
-            ],
-            mistakes: [
-                ['Bouncing off the chest', 'touch, then press.'],
-                ['Elbows flared to 90°', 'it strains the shoulders.'],
-                ['Hips lifting off the bench', 'keep them down and your feet planted.'],
-                ['Half reps', 'the bar has to reach your chest to count.']
-            ],
-            camera: 'Lie side-on to the camera with your arms in view.'
-        },
-        deadlift: {
-            name: 'Deadlift', equipment: 'Barbell · from the floor', tracker: 'deadlift_web.html', trackerLabel: 'Open the deadlift tracker',
-            summary: 'Push the floor away and drive your hips forward to stand up with the bar, back flat the whole way.',
-            timeline: [
-                { label: 'Set up', kind: 'hold', to: 1, dur: 0.7, effort: 0.35 },
-                { label: 'Lift', kind: 'concentric', to: 0, dur: 1.5 },
-                { label: 'Lock out', kind: 'hold', to: 0, dur: 0.6, effort: 0.3 },
-                { label: 'Lower', kind: 'eccentric', to: 1, dur: 1.5 }
-            ],
-            muscles: [
-                ['glutes', 'primary', 1, false, 'Drive the hips forward to stand'],
-                ['hamstrings', 'primary', 0.95, false, 'Extend the hips from the hinge'],
-                ['lowerBack', 'primary', 0.9, true, 'Keep the back flat under load'],
-                ['quads', 'secondary', 0.6, false, 'Push the floor away off the ground'],
-                ['lats', 'secondary', 0.5, true, 'Keep the bar close to the legs'],
-                ['traps', 'secondary', 0.55, true, 'Hold the shoulders under the load'],
-                ['forearms', 'secondary', 0.6, true, 'Grip the bar']
-            ],
-            measure: { label: 'Hip angle', joints: ['shoulder', 'hip', 'knee'], arm: { below: 90 }, count: { above: 160 },
-                rule: 'A rep arms when the hips hinge past 90° and counts at a full lockout: hips past 160° and knees past 155°.' },
-            steps: [
-                'Stand with the bar over mid-foot, feet hip-width apart, and grip just outside your legs.',
-                'Hinge down: hips back, shins to the bar, chest up and back flat.',
-                'Push the floor away and keep the bar close as it passes your knees.',
-                'Finish standing tall with hips and knees locked, without leaning back.',
-                'Lower it by pushing your hips back first, then bend your knees once the bar passes them.'
-            ],
-            mistakes: [
-                ['Rounding the lower back', 'the tracker flags it as KEEP YOUR BACK STRAIGHT.'],
-                ['Bar drifting away from you', 'drag it up your legs.'],
-                ['Hips shooting up first', 'the chest and hips rise together.'],
-                ['Leaning back at the top', 'just stand tall.']
-            ],
-            camera: 'Stand side-on to the camera with your whole body in frame.'
-        },
-        pullUps: {
-            name: 'Pull-Up', equipment: 'Pull-up bar · overhand grip', tracker: 'pullUps_web.html', trackerLabel: 'Open the pull-up tracker',
-            summary: 'Pull yourself up from a dead hang until your chin clears the bar, then lower all the way down.',
-            timeline: [
-                { label: 'Dead hang', kind: 'hold', to: 0, dur: 0.7, effort: 0.25 },
-                { label: 'Pull up', kind: 'concentric', to: 1, dur: 1.3 },
-                { label: 'Chin over the bar', kind: 'hold', to: 1, dur: 0.4, effort: 0.75 },
-                { label: 'Lower slowly', kind: 'eccentric', to: 0, dur: 1.7 }
-            ],
-            muscles: [
-                ['lats', 'primary', 1, false, 'Pull the elbows down to the ribs'],
-                ['biceps', 'primary', 0.8, false, 'Bend the elbows'],
-                ['upperBack', 'primary', 0.7, false, 'Squeeze the shoulder blades down and back'],
-                ['delts', 'secondary', 0.45, false, 'Back of the shoulders help pull', 'Rear delts'],
-                ['forearms', 'secondary', 0.65, true, 'Hang on to the bar'],
-                ['abs', 'secondary', 0.4, true, 'Stop the body swinging', 'Core']
-            ],
-            measure: { label: 'Elbow angle', joints: ['shoulder', 'elbow', 'wrist'], arm: { above: 150 }, count: { chinOverBar: true },
-                rule: 'A rep arms at a dead hang (elbows straighter than 150°) and counts once your head rises above your hands.' },
-            steps: [
-                'Hang from the bar with straight arms, hands just wider than your shoulders, palms facing away.',
-                'Start by pulling your shoulder blades down and back.',
-                'Drive your elbows down towards your ribs until your chin is over the bar.',
-                'Lower yourself all the way back to straight arms, under control.'
-            ],
-            mistakes: [
-                ['Kipping or swinging', 'keep the body still.'],
-                ['Not reaching a dead hang', 'straighten your arms fully between reps.'],
-                ['Shrugging to the ears', 'keep your shoulders down.'],
-                ['Chin short of the bar', 'it has to clear the bar to count.']
-            ],
-            camera: 'Face the camera, or turn your back to it, with your hands and head in frame.'
-        },
-        situps: {
-            name: 'Sit-Up', equipment: 'Bodyweight · mat', tracker: 'situps_web.html', trackerLabel: 'Open the sit-up tracker',
-            summary: 'Curl your torso up from lying to sitting with your knees bent and feet flat, then lower slowly.',
-            timeline: [
-                { label: 'Lie back', kind: 'hold', to: 0, dur: 0.6, effort: 0.06 },
-                { label: 'Curl up', kind: 'concentric', to: 1, dur: 1.2 },
-                { label: 'Sit tall', kind: 'hold', to: 1, dur: 0.35, effort: 0.3 },
-                { label: 'Lower slowly', kind: 'eccentric', to: 0, dur: 1.5 }
-            ],
-            muscles: [
-                ['abs', 'primary', 1, false, 'Curl the spine and lift the torso'],
-                ['hipFlexors', 'primary', 0.8, false, 'Pull the torso up towards the thighs'],
-                ['obliques', 'secondary', 0.55, false, 'Help curl and steady the trunk'],
-                ['quads', 'secondary', 0.3, true, 'Hold the bent-knee position', 'Quads (rectus femoris)']
-            ],
-            measure: { label: 'Hip angle', joints: ['shoulder', 'hip', 'knee'], arm: { above: 120 }, count: { below: 70 },
-                rule: 'A rep arms when you lie back (hip angle above 120°) and counts when you sit all the way up (below 70°).' },
-            steps: [
-                'Lie on your back with your knees bent about 90° and your feet flat and anchored.',
-                'Cross your arms over your chest, or rest your fingertips lightly at your ears.',
-                'Curl up: head and shoulder blades first, then sit all the way up.',
-                'Lower back down slowly, one vertebra at a time.'
-            ],
-            mistakes: [
-                ['Pulling on your neck', 'let your abs do the lifting.'],
-                ['Feet lifting off the floor', 'anchor them or slow down.'],
-                ['Swinging up with momentum', 'curl up under control.'],
-                ['Legs straight', 'it strains the lower back, and the tracker flags it.']
-            ],
-            camera: 'Lie side-on to the camera with your knees bent.'
-        }
-    };
-    var ORDER = ['squat', 'bench', 'deadlift', 'pullUps', 'situps'];
+    /* ------------------------------------------------------------------ registry */
+    var EXERCISES = {};
+    var GROUPS = [];
+    function define(key, def) { EXERCISES[key] = def; }
+    function groups(list) { GROUPS = list; }
 
     /* ------------------------------------------------------------------ timeline */
     function totalDuration(ex) {
@@ -453,6 +314,7 @@
         var from = ex.timeline[ex.timeline.length - 1].to;
         for (var i = 0; i < ex.timeline.length; i++) {
             var p = ex.timeline[i];
+            if (p.from !== undefined) from = p.from;
             if (t <= p.dur || i === ex.timeline.length - 1) {
                 var k = clamp(t / p.dur, 0, 1);
                 return { index: i, phase: p, k: k, m: lerp(from, p.to, ease(k)), t: loopTime, total: total };
@@ -467,38 +329,47 @@
         return phase.effort;
     }
 
+    /* ------------------------------------------------------------------ tracker rules */
+    // Each exercise says what the live tracker measures: read(j) gives the value shown, and the rules decide
+    // when a rep is armed (start position reached) and counted, as the tracker does, or when a hold times.
+    function measuredPoints(measure, j) {
+        if (measure.points) return measure.points(j);
+        return measure.joints ? measure.joints.map(function (k) { return j[k]; }) : null;
+    }
+    function rules(measure) {
+        return {
+            read: measure.read || function (j) { var p = measuredPoints(measure, j); return jointAngle(p[0], p[1], p[2]); },
+            text: measure.text || function (v) { return Math.round(v) + '°'; },
+            frac: measure.frac || function (v) { return clamp(v / 180, 0, 1); }
+        };
+    }
+
+    /* ------------------------------------------------------------------ rendering */
     // Frame the camera on the whole movement and its equipment, keeping the floor along the bottom
-    var PROP_BOUNDS = {
-        squat: function (j) { return [[j.bar[0] - 23, j.bar[1] - 23], [j.bar[0] + 23, j.bar[1] + 23]]; },
-        bench: function (j) { return [[162, 128], [322, GROUND], [j.bar[0] - 23, j.bar[1] - 23], [j.bar[0] + 23, j.bar[1]]]; },
-        deadlift: function (j) { return [[j.bar[0] - DEADLIFT_PLATE, j.bar[1] - DEADLIFT_PLATE], [j.bar[0] + DEADLIFT_PLATE, GROUND]]; },
-        pullUps: function (j) { return [[j.bar[0] - 6, j.bar[1] - 16], [307, j.bar[1]]]; },
-        situps: function () { return [[112, GROUND - 5], [362, GROUND]]; }
-    };
-    function frameFor(key, aspect) {
+    function frameFor(ex, aspect) {
         var xs = [], ys = [];
-        function add(p) { xs.push(p[0]); ys.push(p[1]); }
-        for (var i = 0; i <= 12; i++) {
-            var j = POSES[key](i / 12);
-            ['ankle', 'knee', 'hip', 'shoulder', 'elbow', 'wrist', 'heel', 'toe'].forEach(function (n) { if (j[n]) add(j[n]); });
-            add([j.head[0], j.head[1] - L.head]);
-            PROP_BOUNDS[key](j).forEach(add);
+        function add(p) { if (p && isFinite(p[0]) && isFinite(p[1])) { xs.push(p[0]); ys.push(p[1]); } }
+        var tos = ex.timeline.map(function (p) { return p.to; });
+        var lo = Math.min.apply(null, tos), hi = Math.max.apply(null, tos);
+        for (var i = 0; i <= 20; i++) {
+            var j = ex.pose(lerp(lo, hi, i / 20));
+            Object.keys(j).forEach(function (k) { if (Array.isArray(j[k]) && j[k].length === 2 && typeof j[k][0] === 'number') add(j[k]); });
+            ['far', 'farArm'].forEach(function (k) { if (j[k]) Object.keys(j[k]).forEach(function (n) { add(j[k][n]); }); });
+            if (j.head) add([j.head[0], j.head[1] - L.head]);
+            if (ex.props) {
+                var props = new Props(null, null);
+                ex.props(j, props);
+                props.points.forEach(add);
+            }
         }
-        var pad = 26;
+        var pad = 24;
         var x0 = Math.min.apply(null, xs) - pad, x1 = Math.max.apply(null, xs) + pad;
         var y0 = Math.min.apply(null, ys) - pad, y1 = GROUND + 16;
+        y0 = Math.min(y0, y1 - 230);     // short scenes (seated) aren't blown up bigger than the rest
         var w = x1 - x0, h = y1 - y0;
         if (w / h < aspect) { var nw = h * aspect; x0 -= (nw - w) / 2; w = nw; }
         else { var nh = w / aspect; y0 -= nh - h; h = nh; }
         return [x0, y0, w, h].map(function (v) { return Math.round(v); });
-    }
-
-    /* ------------------------------------------------------------------ rendering */
-    function el(name, attrs, parent) {
-        var node = document.createElementNS(SVGNS, name);
-        for (var k in attrs) node.setAttribute(k, attrs[k]);
-        if (parent) parent.appendChild(node);
-        return node;
     }
 
     function Model(svg) {
@@ -510,31 +381,87 @@
         var floor = el('linearGradient', { id: 'gm-floor', x1: '0', y1: '0', x2: '0', y2: '1' }, defs);
         el('stop', { offset: '0', 'stop-color': '#161A20' }, floor);
         el('stop', { offset: '1', 'stop-color': '#0B0D10' }, floor);
-        el('rect', { x: -600, y: GROUND, width: 1700, height: 200, fill: 'url(#gm-floor)' }, svg);
-        el('line', { x1: -600, y1: GROUND, x2: 1100, y2: GROUND, stroke: COLORS.line, 'stroke-width': 1.5 }, svg);
-        this.back = el('g', {}, svg);          // props behind the body
-        this.shadow = el('ellipse', { fill: '#000', opacity: 0.35 }, svg);
+        el('rect', { x: -800, y: GROUND, width: 2200, height: 300, fill: 'url(#gm-floor)' }, svg);
+        el('line', { x1: -800, y1: GROUND, x2: 1400, y2: GROUND, stroke: COLORS.line, 'stroke-width': 1.5 }, svg);
+        this.back = el('g', {}, svg);
+        this.shadow = el('ellipse', { fill: '#000', opacity: 0.35, rx: 0, ry: 0 }, svg);
         this.body = el('g', {}, svg);
         this.glow = el('g', { filter: 'url(#gm-glow)', 'pointer-events': 'none' }, svg);
-        this.front = el('g', {}, svg);         // props in front of the body
+        this.front = el('g', {}, svg);
         this.skeleton = el('g', { 'pointer-events': 'none' }, svg);
         this.highlight = null;
-        this.onHover = null;
     }
 
-    Model.prototype.draw = function (key, joints, acts, roles, showSkeleton, measureJoints) {
-        var self = this;
+    Model.prototype.clear = function () {
         [this.back, this.body, this.glow, this.front, this.skeleton].forEach(function (g) {
             while (g.firstChild) g.removeChild(g.firstChild);
         });
-        var j = joints;
-        drawProps(key, j, this.back, this.front);
+    };
 
-        if (key === 'squat' || key === 'deadlift') {
-            this.shadow.setAttribute('cx', j.ankle[0] + 8); this.shadow.setAttribute('cy', GROUND + 2);
-            this.shadow.setAttribute('rx', 46); this.shadow.setAttribute('ry', 4);
+    // One muscle shape, tinted by its role and activation (fade dims far-side limbs)
+    Model.prototype.muscle = function (d, id, acts, roles, fade) {
+        var role = roles[id], f = fade === undefined ? 1 : fade, a = (acts[id] || 0) * f;
+        var dim = this.highlight && this.highlight !== id;
+        var base = el('path', { d: d, fill: f < 1 ? COLORS.bodyFar : COLORS.muscle, stroke: COLORS.line, 'stroke-width': 0.6, 'data-muscle': id }, this.body);
+        if (role) {
+            var color = role === 'primary' ? COLORS.primary : COLORS.secondary;
+            var level = dim ? a * 0.25 : a;
+            el('path', { d: d, fill: color, 'fill-opacity': fmt(0.12 * f + 0.88 * level), 'pointer-events': 'none' }, this.body);
+            if (level > 0.3) el('path', { d: d, fill: color, opacity: fmt((level - 0.3) * 0.9) }, this.glow);
+            base.style.cursor = 'pointer';
+        }
+        if (this.highlight === id) el('path', { d: d, fill: 'none', stroke: '#F3F5F7', 'stroke-width': 1.6, 'pointer-events': 'none' }, this.body);
+    };
+
+    Model.prototype.draw = function (ex, j, acts, roles, showSkeleton) {
+        this.clear();
+        if (ex.props) ex.props(j, new Props(this.back, this.front));
+        if (j.view === 'front') this.drawFront(j, acts, roles);
+        else this.drawSide(j, acts, roles);
+        if (j.shadow) {
+            this.shadow.setAttribute('cx', fmt(j.shadow[0])); this.shadow.setAttribute('cy', GROUND + 2);
+            this.shadow.setAttribute('rx', j.shadow[1]); this.shadow.setAttribute('ry', 4);
         } else {
             this.shadow.setAttribute('rx', 0);
+        }
+        if (showSkeleton) drawSkeleton(this.skeleton, j, ex.measure);
+    };
+
+    Model.prototype.drawSide = function (j, acts, roles) {
+        var self = this, body = this.body;
+        function part(d, fill) { el('path', { d: d, fill: fill || COLORS.body }, body); }
+        function foot(heel, ankle, toe, fill) {
+            // Along the sole from heel to toe, with the instep on the ankle's side
+            var d = unit(heel, toe), up = [d[1], -d[0]];
+            if ((ankle[0] - heel[0]) * up[0] + (ankle[1] - heel[1]) * up[1] < 0) up = [-up[0], -up[1]];
+            function p(base, along, out) { return [base[0] + d[0] * along + up[0] * out, base[1] + d[1] * along + up[1] * out]; }
+            part(smoothPath([p(heel, 0, 6), p(ankle, 3, 4), p(toe, -4, 5), toe, p(heel, 0, -1)]), fill);
+        }
+        function legMuscles(segs, fade) {
+            LEG_MUSCLES.forEach(function (id) {
+                if (id === 'adductors' && !roles.adductors) return;
+                var s = SIDE_SHAPES[id];
+                self.muscle(musclePath(segs[s.seg], s), id, acts, roles, fade);
+            });
+        }
+        function armMuscles(segs, fade) {
+            ARM_MUSCLES.forEach(function (id) { var s = SIDE_SHAPES[id]; self.muscle(musclePath(segs[s.seg], s), id, acts, roles, fade); });
+        }
+
+        // Far-side limbs first (darker, behind the body), when they don't line up with the near ones
+        if (j.far) {
+            var fs = { thigh: segment(j.hip, j.far.knee, 15, 10), shank: segment(j.far.knee, j.far.ankle, 10, 6) };
+            if (j.far.heel) foot(j.far.heel, j.far.ankle, j.far.toe, COLORS.bodyFar);
+            part(limbPath(fs.shank), COLORS.bodyFar);
+            part(limbPath(fs.thigh), COLORS.bodyFar);
+            legMuscles(fs, 0.6);
+        }
+        if (j.farArm) {
+            var fa = { upper: segment(j.shoulder, j.farArm.elbow, 9, 7), fore: segment(j.farArm.elbow, j.farArm.wrist, 7, 5) };
+            part(limbPath(fa.upper), COLORS.bodyFar);
+            part(limbPath(fa.fore), COLORS.bodyFar);
+            armMuscles(fa, 0.6);
+            el('circle', { cx: fmt(j.farArm.wrist[0]), cy: fmt(j.farArm.wrist[1]), r: 6, fill: COLORS.bodyFar }, body);
         }
 
         var segs = {
@@ -545,96 +472,103 @@
             upper: segment(j.shoulder, j.elbow, 9, 7),
             fore: segment(j.elbow, j.wrist, 7, 5)
         };
-
-        var body = this.body;
-        function part(d, fill) { return el('path', { d: d, fill: fill || COLORS.body }, body); }
-        function muscles(ids) {
-            ids.forEach(function (id) {
-                var shape = MUSCLE_SHAPES[id];
-                var d = musclePath(segs[shape.seg], shape);
-                var role = roles[id];
-                var a = acts[id] || 0;
-                var dim = self.highlight && self.highlight !== id;
-                var base = el('path', { d: d, fill: COLORS.muscle, stroke: COLORS.line, 'stroke-width': 0.6, 'data-muscle': id }, body);
-                if (role) {
-                    var color = role === 'primary' ? COLORS.primary : COLORS.secondary;
-                    var level = dim ? a * 0.25 : a;
-                    el('path', { d: d, fill: color, 'fill-opacity': fmt(0.12 + 0.88 * level), 'pointer-events': 'none' }, body);
-                    if (level > 0.3) el('path', { d: d, fill: color, opacity: fmt((level - 0.3) * 0.9) }, self.glow);
-                    base.style.cursor = 'pointer';
-                }
-                if (self.highlight === id) {
-                    el('path', { d: d, fill: 'none', stroke: '#F3F5F7', 'stroke-width': 1.6, 'pointer-events': 'none' }, body);
-                }
-            });
-        }
-
-        // Legs (one side; the other is hidden behind it in a side view)
-        part(smoothPath([[j.heel[0], j.heel[1] - 6], [j.ankle[0] + 3, j.ankle[1] - 4],
-            [j.toe[0] - 4, j.toe[1] - 5], [j.toe[0], j.toe[1]], [j.heel[0], j.heel[1] + 1]]), COLORS.body);
+        // Near leg, torso, neck and head, then the near arm in front
+        if (j.heel) foot(j.heel, j.ankle, j.toe);
         part(limbPath(segs.shank));
         part(limbPath(segs.thigh));
-        muscles(LAYERS.legs);
-        // Torso, neck, head
+        legMuscles(segs);
         part(torsoPath(segs.torso));
         part(limbPath(segment(j.shoulder, polar(j.head, L.head * 0.6, j.headDeg + 180), 7, 6)));
-        muscles(LAYERS.torso);
-        muscles(LAYERS.neck);
+        TORSO_MUSCLES.forEach(function (id) { self.muscle(musclePath(segs.torso, SIDE_SHAPES[id]), id, acts, roles); });
+        self.muscle(musclePath(segs.neck, SIDE_SHAPES.traps), 'traps', acts, roles);
         el('circle', { cx: fmt(j.head[0]), cy: fmt(j.head[1]), r: L.head, fill: COLORS.body }, body);
         var ear = polar(j.head, 3, j.headDeg - 90);
         el('ellipse', { cx: fmt(ear[0]), cy: fmt(ear[1]), rx: 3, ry: 4.2, fill: COLORS.line,
             transform: 'rotate(' + fmt(j.headDeg) + ' ' + fmt(ear[0]) + ' ' + fmt(ear[1]) + ')' }, body);
-        // Arm on the near side, in front of the torso
         part(limbPath(segs.upper));
         part(limbPath(segs.fore));
-        muscles(LAYERS.arm);
+        armMuscles(segs);
         el('circle', { cx: fmt(j.wrist[0]), cy: fmt(j.wrist[1]), r: 6, fill: COLORS.body }, body);
-
-        if (showSkeleton) drawSkeleton(this.skeleton, j, measureJoints);
     };
 
-    function drawProps(key, j, back, front) {
-        var metal = COLORS.metal;
-        // Plates are drawn behind the figure so they never hide a working muscle; the bar end stays in front
-        function plate(c, r) {
-            el('circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: r, fill: '#1A1F27', stroke: metal, 'stroke-width': 2.2 }, back);
-            el('circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: r * 0.62, fill: 'none', stroke: metal, 'stroke-opacity': 0.35, 'stroke-width': 1 }, back);
-            el('circle', { cx: fmt(c[0]), cy: fmt(c[1]), r: 4.5, fill: metal }, front);
+    Model.prototype.drawFront = function (j, acts, roles) {
+        var self = this, body = this.body;
+        function part(d) { el('path', { d: d, fill: COLORS.body }, body); }
+        // Per-side emphasis (the obliques take turns in a twist); "L" is the right of the screen
+        function weight(id, isL) {
+            if (!j.sideWeight || !j.sideWeight[id]) return 1;
+            return isL ? j.sideWeight[id].L : j.sideWeight[id].R;
         }
-        if (key === 'squat') {
-            plate(j.bar, 23);
-        } else if (key === 'bench') {
-            // Rack uprights behind the head, then the bench
-            el('rect', { x: 176, y: 128, width: 7, height: GROUND - 128, rx: 2, fill: COLORS.prop, stroke: COLORS.propEdge }, back);
-            el('rect', { x: 170, y: 150, width: 18, height: 5, rx: 2, fill: COLORS.propEdge }, back);
-            el('rect', { x: 162, y: 252, width: 160, height: 11, rx: 4, fill: COLORS.prop, stroke: COLORS.propEdge }, back);
-            el('rect', { x: 178, y: 263, width: 8, height: GROUND - 263, fill: COLORS.prop, stroke: COLORS.propEdge }, back);
-            el('rect', { x: 298, y: 263, width: 8, height: GROUND - 263, fill: COLORS.prop, stroke: COLORS.propEdge }, back);
-            plate(j.bar, 23);
-        } else if (key === 'deadlift') {
-            plate(j.bar, DEADLIFT_PLATE);
-        } else if (key === 'pullUps') {
-            el('rect', { x: 298, y: j.bar[1] - 16, width: 9, height: GROUND - j.bar[1] + 16, rx: 2, fill: COLORS.prop, stroke: COLORS.propEdge }, back);
-            el('rect', { x: j.bar[0], y: j.bar[1] - 3, width: 300 - j.bar[0], height: 6, fill: COLORS.propEdge }, back);
-            el('circle', { cx: j.bar[0], cy: j.bar[1], r: 5.5, fill: metal }, front);
-        } else if (key === 'situps') {
-            el('rect', { x: 112, y: GROUND - 5, width: 250, height: 6, rx: 3, fill: COLORS.prop, stroke: COLORS.propEdge }, back);
+        function limbMuscles(seg, segName, isL) {
+            Object.keys(FRONT_LIMB_SHAPES).forEach(function (id) {
+                var s = FRONT_LIMB_SHAPES[id];
+                if (s.seg !== segName) return;
+                if ((id === 'adductors' || id === 'hipFlexors') && !roles[id]) return;
+                var def = { t: s.t, w: s.w, peak: s.peak, side: s.side };
+                if (s.side === 'inner') {
+                    // towards the body's midline
+                    def.side = seg.n[0] * (j.pelvis[0] - seg.a[0]) >= 0 ? 1 : -1;
+                }
+                self.muscle(musclePath(seg, def), id, acts, roles, weight(id, isL));
+            });
         }
-    }
+        function legs() { ['R', 'L'].forEach(function (s) {
+            var isL = s === 'L';
+            var thigh = segment(j['hip' + s], j['knee' + s], 14, 10), shank = segment(j['knee' + s], j['ankle' + s], 10, 6);
+            var a = j['ankle' + s];
+            el('ellipse', { cx: fmt(a[0] + (isL ? 4 : -4)), cy: fmt(a[1] + 6), rx: 8, ry: 5, fill: COLORS.body }, body);
+            part(limbPath(shank));
+            part(limbPath(thigh));
+            limbMuscles(thigh, 'thigh', isL);
+            limbMuscles(shank, 'shank', isL);
+        }); }
+        // Legs behind the torso, unless they come towards the viewer (seated with the knees up)
+        if (!j.legsFront) legs();
+        part(frontTorsoPath(j));
+        ['glutes', 'abs', 'obliques', 'chest', 'lats', 'traps'].forEach(function (id) {
+            [1, -1].forEach(function (s) {
+                if ((id === 'abs' && s < 0) || (id === 'glutes' && !roles.glutes)) return;
+                var d = frontTorsoMuscle(j, id, s);
+                if (d) self.muscle(d, id, acts, roles, weight(id, s > 0));
+            });
+        });
+        if (j.legsFront) legs();
+        part(limbPath(segment(j.neck, j.head, 7, 6)));
+        el('circle', { cx: fmt(j.head[0]), cy: fmt(j.head[1]), r: L.head, fill: COLORS.body }, body);
+        // Arms
+        ['R', 'L'].forEach(function (s) {
+            var isL = s === 'L';
+            var upper = segment(j['shoulder' + s], j['elbow' + s], 9, 7), fore = segment(j['elbow' + s], j['wrist' + s], 7, 5);
+            part(limbPath(upper));
+            part(limbPath(fore));
+            limbMuscles(upper, 'upper', isL);
+            limbMuscles(fore, 'fore', isL);
+            el('circle', { cx: fmt(j['wrist' + s][0]), cy: fmt(j['wrist' + s][1]), r: 6, fill: COLORS.body }, body);
+        });
+    };
 
     // The same landmarks and lines the live tracker draws, with the angle it measures
     function drawSkeleton(g, j, measure) {
-        var lines = [['shoulder', 'elbow'], ['elbow', 'wrist'], ['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'toe'], ['ankle', 'toe']];
+        var lines, dots;
+        if (j.view === 'front') {
+            lines = [['shoulderL', 'shoulderR'], ['shoulderL', 'elbowL'], ['elbowL', 'wristL'], ['shoulderR', 'elbowR'], ['elbowR', 'wristR'],
+                ['shoulderL', 'hipL'], ['shoulderR', 'hipR'], ['hipL', 'hipR'], ['hipL', 'kneeL'], ['kneeL', 'ankleL'], ['hipR', 'kneeR'], ['kneeR', 'ankleR']];
+            dots = ['shoulderL', 'shoulderR', 'elbowL', 'elbowR', 'wristL', 'wristR', 'hipL', 'hipR', 'kneeL', 'kneeR', 'ankleL', 'ankleR', 'head'];
+        } else {
+            lines = [['shoulder', 'elbow'], ['elbow', 'wrist'], ['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'toe'], ['ankle', 'toe']];
+            dots = ['shoulder', 'elbow', 'wrist', 'hip', 'knee', 'ankle', 'heel', 'toe', 'head'];
+        }
         lines.forEach(function (pair) {
             var a = j[pair[0]], b = j[pair[1]];
+            if (!a || !b) return;
             el('line', { x1: fmt(a[0]), y1: fmt(a[1]), x2: fmt(b[0]), y2: fmt(b[1]), stroke: COLORS.primary, 'stroke-width': 3, 'stroke-linecap': 'round', opacity: 0.9 }, g);
         });
-        ['shoulder', 'elbow', 'wrist', 'hip', 'knee', 'ankle', 'heel', 'toe'].forEach(function (k) {
-            el('circle', { cx: fmt(j[k][0]), cy: fmt(j[k][1]), r: 3.6, fill: COLORS.secondary }, g);
+        dots.forEach(function (k) {
+            if (j[k]) el('circle', { cx: fmt(j[k][0]), cy: fmt(j[k][1]), r: 3.6, fill: COLORS.secondary }, g);
         });
-        el('circle', { cx: fmt(j.head[0]), cy: fmt(j.head[1]), r: 3.6, fill: COLORS.secondary }, g);
-        if (!measure) return;
-        var a = j[measure[0]], b = j[measure[1]], c = j[measure[2]];
+        var pts = measure && measuredPoints(measure, j);
+        if (!pts) return;
+        var a = pts[0], b = pts[1], c = pts[2];
         var u = unit(b, a), v = unit(b, c), r = 24;
         var start = [b[0] + u[0] * r, b[1] + u[1] * r], end = [b[0] + v[0] * r, b[1] + v[1] * r];
         var sweep = (u[0] * v[1] - u[1] * v[0]) > 0 ? 1 : 0;
@@ -652,27 +586,80 @@
         this.root = root;
         this.model = new Model(root.querySelector('[data-guide-model]'));
         this.key = null;
+        this.group = -1;
         this.time = 0;
         this.speed = 1;
         this.playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         this.showSkeleton = false;
         this.acts = {};
-        this.reps = 0;
-        this.stage = null;
         this.last = null;
         this.phaseIndex = -1;
     }
+
+    Guide.prototype.groupOf = function (key) {
+        for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i].items.indexOf(key) !== -1) return i;
+        return 0;
+    };
+
+    // Two-level picker: muscle groups, then that group's exercises
+    Guide.prototype.buildPicker = function () {
+        var self = this;
+        var bar = this.root.querySelector('[data-guide-groups]');
+        bar.innerHTML = '';
+        GROUPS.forEach(function (g, i) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'guide-group';
+            b.setAttribute('data-group', i);
+            b.setAttribute('aria-pressed', 'false');
+            b.innerHTML = '<span></span> <span class="guide-group__count"></span>';
+            b.firstChild.textContent = g.name;
+            b.lastChild.textContent = String(g.items.length);
+            b.addEventListener('click', function () { self.select(g.items[0]); });
+            bar.appendChild(b);
+        });
+    };
+
+    Guide.prototype.showGroup = function (i) {
+        var self = this, root = this.root;
+        if (this.group === i) return;
+        this.group = i;
+        root.querySelectorAll('.guide-group').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.getAttribute('data-group') === i)); });
+        var list = root.querySelector('[data-guide-tabs]');
+        list.innerHTML = '';
+        list.setAttribute('aria-label', GROUPS[i].name + ' exercises');
+        GROUPS[i].items.forEach(function (key, n, items) {
+            var tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = 'guide-tab';
+            tab.id = 'tab-' + key;
+            tab.setAttribute('role', 'tab');
+            tab.setAttribute('aria-controls', 'guide-panel');
+            tab.setAttribute('aria-selected', 'false');
+            tab.setAttribute('data-guide-tab', key);
+            tab.textContent = EXERCISES[key].name;
+            tab.addEventListener('click', function () { self.select(key); });
+            tab.addEventListener('keydown', function (e) {
+                var next = e.key === 'ArrowRight' ? n + 1 : e.key === 'ArrowLeft' ? n - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : null;
+                if (next === null) return;
+                e.preventDefault();
+                self.select(items[(next + items.length) % items.length], true);
+            });
+            list.appendChild(tab);
+        });
+    };
 
     Guide.prototype.select = function (key, focusTab) {
         var ex = EXERCISES[key];
         if (!ex) return;
         var self = this, root = this.root;
+        this.showGroup(this.groupOf(key));
         this.key = key;
         this.ex = ex;
+        this.measure = rules(ex.measure);
         this.time = 0;
         this.acts = {};
-        this.reps = 0;
-        this.stage = null;
+        this.state = { stage: null, reps: 0, hold: 0 };
         this.phaseIndex = -1;
         this.model.highlight = null;
         this.roles = {};
@@ -684,12 +671,15 @@
             tab.tabIndex = on ? 0 : -1;
             if (on && focusTab) tab.focus();
         });
+        root.querySelector('#guide-panel').setAttribute('aria-labelledby', 'tab-' + key);
         this.frame();
         root.querySelector('[data-guide-name]').textContent = ex.name;
         root.querySelector('[data-guide-equipment]').textContent = ex.equipment;
         root.querySelector('[data-guide-summary]').textContent = ex.summary;
-        this.model.svg.setAttribute('aria-label', 'Animated figure performing a ' + ex.name.toLowerCase() +
-            ', with the working muscles highlighted: ' + ex.muscles.map(function (m) { return (m[5] || MUSCLE_NAMES[m[0]]).toLowerCase(); }).join(', ') + '.');
+        root.querySelector('[data-guide-view]').textContent = ex.view === 'front' ? 'Front view' : 'Side view';
+        this.model.svg.setAttribute('aria-label', 'Animated figure performing ' + ex.name.toLowerCase() + ', seen from the ' +
+            (ex.view === 'front' ? 'front' : 'side') + ', with the working muscles highlighted: ' +
+            ex.muscles.map(function (m) { return (m[5] || MUSCLE_NAMES[m[0]]).toLowerCase(); }).join(', ') + '.');
 
         // Phase strip
         var strip = root.querySelector('[data-guide-phases]');
@@ -740,10 +730,11 @@
         root.querySelector('[data-guide-camera]').textContent = ex.camera;
         root.querySelector('[data-guide-rule]').textContent = ex.measure.rule;
         root.querySelector('[data-guide-measure-label]').textContent = ex.measure.label;
+        root.querySelector('[data-guide-count-label]').textContent = ex.measure.timed ? 'Demo hold:' : 'Demo reps:';
         var link = root.querySelector('[data-guide-tracker]');
         link.href = '../exercises/' + ex.tracker;
-        link.querySelector('span').textContent = ex.trackerLabel;
-        root.querySelector('[data-guide-reps]').textContent = '0';
+        link.querySelector('span').textContent = 'Open the ' + (ex.trackerName || ex.name.toLowerCase()) + ' tracker';
+        root.querySelector('[data-guide-reps]').textContent = ex.measure.timed ? '0 s' : '0';
 
         if (history.replaceState) history.replaceState(null, '', '#' + key);
         this.render(0);
@@ -752,7 +743,7 @@
     // Square on phones, wider on larger screens (matches the stage's CSS aspect ratio)
     Guide.prototype.frame = function () {
         var phone = window.matchMedia('(max-width: 599px)').matches;
-        this.model.svg.setAttribute('viewBox', frameFor(this.key, phone ? 1 : 480 / 340).join(' '));
+        this.model.svg.setAttribute('viewBox', frameFor(this.ex, phone ? 1 : 480 / 340).join(' '));
     };
 
     Guide.prototype.setHighlight = function (id) {
@@ -764,9 +755,9 @@
     };
 
     Guide.prototype.render = function (dt) {
-        var ex = this.ex, self = this;
+        var ex = this.ex, self = this, root = this.root;
         var s = sample(ex, this.time);
-        var joints = POSES[this.key](s.m);
+        var j = ex.pose(s.m);
         var eff = effort(s.phase);
 
         // Muscle activation, eased so phase changes fade rather than jump
@@ -776,12 +767,8 @@
             var prev = self.acts[m[0]];
             self.acts[m[0]] = prev === undefined ? target : prev + (target - prev) * smoothing;
         });
+        this.model.draw(ex, j, this.acts, this.roles, this.showSkeleton);
 
-        var measure = ex.measure;
-        this.model.draw(this.key, joints, this.acts, this.roles, this.showSkeleton, measure.joints);
-
-        // Live readouts
-        var root = this.root;
         root.querySelectorAll('.muscle-row').forEach(function (row) {
             var a = self.acts[row.getAttribute('data-muscle')] || 0;
             row.querySelector('.muscle-row__bar span').style.width = Math.round(a * 100) + '%';
@@ -796,28 +783,38 @@
         }
         root.querySelector('[data-guide-playhead]').style.left = (s.t / s.total * 100) + '%';
 
-        // What the tracker would see: the same angle, and its rep rules applied to the demo
-        var angle = jointAngle(joints[measure.joints[0]], joints[measure.joints[1]], joints[measure.joints[2]]);
-        root.querySelector('[data-guide-angle]').textContent = Math.round(angle) + '°';
-        root.querySelector('[data-guide-angle-bar]').style.width = clamp(angle / 180 * 100, 0, 100) + '%';
-        var armed = measure.arm.below !== undefined ? angle < measure.arm.below : angle > measure.arm.above;
-        var counted;
-        if (measure.count.chinOverBar) counted = joints.head[1] + L.head * 0.6 < joints.bar[1];
-        else counted = measure.count.above !== undefined ? angle > measure.count.above && (this.key !== 'deadlift' ||
-            jointAngle(joints.hip, joints.knee, joints.ankle) > 155) : angle < measure.count.below;
-        if (armed) this.stage = 'armed';
-        else if (counted && this.stage === 'armed') {
-            this.stage = 'counted';
-            this.reps++;
-            root.querySelector('[data-guide-reps]').textContent = String(this.reps);
+        // What the tracker would see, and its rules applied to the demo
+        var measure = ex.measure, value = this.measure.read(j), st = this.state, label;
+        root.querySelector('[data-guide-angle]').textContent = this.measure.text(value, j);
+        root.querySelector('[data-guide-angle-bar]').style.width = Math.round(this.measure.frac(value) * 100) + '%';
+        if (measure.timed) {
+            if (measure.holding(j, value)) {
+                st.hold += dt;
+                st.stage = 'counted';
+                label = 'Holding: the timer runs';
+            } else {
+                st.stage = 'armed';
+                label = 'Get into position';
+            }
+            root.querySelector('[data-guide-reps]').textContent = Math.floor(st.hold) + ' s';
+        } else {
+            var before = st.reps;
+            if (measure.step) {
+                label = measure.step(st, j, value);
+            } else if (measure.arm(j, value)) {
+                st.stage = 'armed';
+            } else if (st.stage === 'armed' && measure.count(j, value)) {
+                st.stage = 'counted';
+                st.reps++;
+            }
+            if (!label) label = st.stage === 'armed' ? 'Armed' : st.stage === 'counted' ? 'Rep counted' : 'Waiting for the start position';
+            if (st.reps !== before) root.querySelector('[data-guide-reps]').textContent = String(st.reps);
         }
         var state = root.querySelector('[data-guide-state]');
-        var text = this.stage === 'armed' ? 'Armed' : this.stage === 'counted' ? 'Rep counted' : 'Waiting for the start position';
-        if (state.textContent !== text) {
-            state.textContent = text;
-            state.className = 'guide-measure__state' + (this.stage ? ' is-' + this.stage : '');
+        if (state.textContent !== label) {
+            state.textContent = label;
+            state.className = 'guide-measure__state' + (st.stage ? ' is-' + st.stage : '');
         }
-        this.lastSample = s;
     };
 
     Guide.prototype.loop = function () {
@@ -844,18 +841,9 @@
 
     function init() {
         var root = document.querySelector('[data-guide]');
-        if (!root) return;
+        if (!root || !GROUPS.length) return;
         var guide = new Guide(root);
-        var tabs = Array.prototype.slice.call(root.querySelectorAll('[data-guide-tab]'));
-        tabs.forEach(function (tab, i) {
-            tab.addEventListener('click', function () { guide.select(tab.getAttribute('data-guide-tab')); });
-            tab.addEventListener('keydown', function (e) {
-                var next = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : null;
-                if (next === null) return;
-                e.preventDefault();
-                guide.select(tabs[(next + tabs.length) % tabs.length].getAttribute('data-guide-tab'), true);
-            });
-        });
+        guide.buildPicker();
         root.querySelector('[data-guide-play]').addEventListener('click', function () { guide.setPlaying(!guide.playing); });
         root.querySelectorAll('input[name="guide-speed"]').forEach(function (input) {
             input.addEventListener('change', function () { guide.speed = parseFloat(input.value); });
@@ -872,7 +860,7 @@
         guide.model.svg.addEventListener('mouseleave', function () { guide.setHighlight(null); });
 
         var start = (location.hash || '').replace('#', '');
-        guide.select(EXERCISES[start] ? start : ORDER[0]);
+        guide.select(EXERCISES[start] ? start : GROUPS[0].items[0]);
         guide.setPlaying(guide.playing);
         window.matchMedia('(max-width: 599px)').addEventListener('change', function () { guide.frame(); });
         window.addEventListener('hashchange', function () {
@@ -880,19 +868,24 @@
             if (EXERCISES[key] && key !== guide.key) guide.select(key);
         });
         guide.loop();
-        // For tests and screenshots: pose any exercise at a given movement position
+        // For tests and screenshots: draw any exercise at a given movement position
         window.__guide = guide;
-        window.__guidePoses = POSES;
-        window.__guideFrame = function (key, m, skeleton) {
+        window.__guideFrame = function (key, m, withSkeleton) {
             if (guide.key !== key) guide.select(key);
             guide.setPlaying(false);
-            guide.showSkeleton = !!skeleton;
+            guide.showSkeleton = !!withSkeleton;
             var acts = {};
             guide.ex.muscles.forEach(function (mm) { acts[mm[0]] = mm[2]; });
-            guide.model.draw(key, POSES[key](m), acts, guide.roles, guide.showSkeleton, guide.ex.measure.joints);
+            guide.model.draw(guide.ex, guide.ex.pose(m), acts, guide.roles, guide.showSkeleton);
         };
     }
 
+    window.GuideKit = {
+        GROUND: GROUND, L: L, polar: polar, lerp: lerp, lerpP: lerpP, ease: ease, smooth: smooth, clamp: clamp, unit: unit,
+        dirOf: dirOf, ik: ik, foreshorten: foreshorten, jointAngle: jointAngle, blendPoses: blendPoses, segment: segment, at: at,
+        define: define, groups: groups, exercises: EXERCISES
+    };
+
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-    else init();
+    else setTimeout(init, 0);
 })();
